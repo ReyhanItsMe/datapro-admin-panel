@@ -1,0 +1,70 @@
+import { z } from 'zod'
+
+export const ENGINE_OPTIONS = [
+  'postgresql',
+  'mysql',
+  'mariadb',
+  'sqlite',
+] as const
+
+export const GROUP_OPTIONS = ['Local', 'Development', 'Production'] as const
+
+export const connectionFormSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, 'Nama koneksi minimal 2 karakter')
+      .max(60, 'Nama koneksi maksimal 60 karakter'),
+    engine: z.enum(ENGINE_OPTIONS),
+    group: z.enum(GROUP_OPTIONS),
+    host: z.string().trim().optional(),
+    port: z.string().trim().optional(),
+    database: z
+      .string()
+      .trim()
+      .min(1, 'Nama database atau file wajib diisi'),
+    username: z.string().trim().optional(),
+    password: z.string().optional(),
+    filePath: z.string().trim().optional(),
+    ssl: z.boolean(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.engine === 'sqlite') {
+      if (!data.filePath || data.filePath.trim().length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['filePath'],
+          message: 'Path file SQLite wajib diisi',
+        })
+      }
+      return
+    }
+
+    if (!data.host || data.host.trim().length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['host'],
+        message: 'Host wajib diisi',
+      })
+    }
+
+    const numericPort = Number(data.port)
+    if (!data.port || Number.isNaN(numericPort) || numericPort < 1 || numericPort > 65535) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['port'],
+        message: 'Port harus antara 1 - 65535',
+      })
+    }
+
+    if (!data.username || data.username.trim().length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['username'],
+        message: 'Username wajib diisi',
+      })
+    }
+  })
+
+export type ConnectionFormValues = z.infer<typeof connectionFormSchema>

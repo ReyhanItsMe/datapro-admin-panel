@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+.tmp
+*.tsbuildinfo
+
+# Runtime storage (PRD Section 16: never commit runtime data or credentials)
+storage/*/*
+!storage/*/.gitkeep
 
 # Editor directories and files
 .vscode/*

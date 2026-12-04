@@ -1,75 +1,41 @@
-# React + TypeScript + Vite
+# DataPro Admin Panel
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Universal, local-first, cross-platform database administration platform.
 
-Currently, two official plugins are available:
+**Current Version:** `0.6.0`  
+**Architecture:** Modular Monolith (npm Workspaces)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Workspace Layout
 
-## React Compiler
+- `apps/web` (`@datapro/web`) — React 19 + TypeScript + Vite + TanStack Router & Query frontend
+- `apps/server` (`@datapro/server`) — Fastify 5 local API server (`127.0.0.1:8080`)
+- `packages/core` (`@datapro/core`) — Core orchestration engines
+- `packages/contracts` (`@datapro/contracts`) — Adapter, plugin, and engine contracts
+- `packages/shared` (`@datapro/shared`) — Shared constants, schemas, types, and utilities
+- `packages/security` (`@datapro/security`) — Authentication, CSRF, encryption, and credential vault
+- `packages/ui` (`@datapro/ui`) — Shared UI primitives and themes
+- `packages/adapters/*` — Database adapters (`mysql`, `mariadb`, `postgresql`, `sqlite`, `mongodb`, `redis`)
+- `packages/backup`, `packages/import-export`, `packages/monitoring` — Supporting domain modules
+- `configs/` — Shared TypeScript, ESLint, and Vitest configurations
+- `docs/` — Architecture, API, adapter, plugin, security, roadmap, and development docs
+- `storage/` — Local runtime storage (ignored by Git)
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Quick Start
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+### Useful Scripts
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+- `npm run dev` — Start the web frontend (`@datapro/web`)
+- `npm run dev:server` — Start the Fastify API server (`@datapro/server`)
+- `npm run build` — Build `@datapro/web` and `@datapro/server`
+- `npm run typecheck` — Run TypeScript typechecking across workspaces
+- `npm run lint` — Run ESLint across the repository
+- `npm run test` — Run Vitest test suite
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## Documentation & Versioning Policy
 
-```
+Every update — whether Major (`x.*.*`), Minor (`*.x.*`), or Patch (`*.*.x`) — **must** update `CHANGELOG.md` and the corresponding documentation under `docs/`. See [`docs/development/VERSIONING.md`](./docs/development/VERSIONING.md).
