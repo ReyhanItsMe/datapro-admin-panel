@@ -1,11 +1,22 @@
+import { execFile } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import type { DatabaseEngineId } from '@datapro/contracts'
+import { decryptSecret } from '@datapro/security'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { connectionService } from './connectionService.js'
 import { monitoringService } from './monitoringService.js'
 import { resolveStorageDir } from './settingsService.js'
+
+const execFileAsync = promisify(execFile)
+
+export interface BackupCapabilities {
+  mysqldump: boolean
+  pg_dump: boolean
+  mongodump: boolean
+}
 
 export interface BackupSnapshotRecord {
   id: string
@@ -58,6 +69,7 @@ export interface CreateBackupInput {
   database?: string
   scope?: 'Full Database' | 'Selected Tables'
   tables?: string[]
+  mode?: 'logical' | 'native'
 }
 
 function quoteId(id: string, engine: DatabaseEngineId): string {
@@ -105,6 +117,24 @@ export class BackupService {
     const file = this.getManifestPath(config)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, `${JSON.stringify(records, null, 2)}\n`, 'utf8')
+  }
+
+  private async hasBinary(bin: string): Promise<boolean> {
+    try {
+      await execFileAsync(bin, ['--version'], { timeout: 1500 })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async getCapabilities(): Promise<BackupCapabilities> {
+    const [mysqldump, pg_dump, mongodump] = await Promise.all([
+      this.hasBinary('mysqldump'),
+      this.hasBinary('pg_dump'),
+      this.hasBinary('mongodump'),
+    ])
+    return { mysqldump, pg_dump, mongodump }
   }
 
   list(config: RuntimeConfig): BackupSnapshotRecord[] {
@@ -172,9 +202,91 @@ export class BackupService {
     fs.mkdirSync(backupsDir, { recursive: true })
     const outPath = path.join(backupsDir, fileName)
 
-    let payloadText: string
+    let payloadText: string | null = null
+    let buf: Buffer | null = null
 
-    if (profile.engine === 'mongodb') {
+    if (input.mode === 'native') {
+      const plainPassword = profile.encryptedPassword
+        ? decryptSecret(profile.encryptedPassword, config.auth.blowfishSecret)
+        : ''
+      if (profile.engine === 'mysql' || profile.engine === 'mariadb') {
+        if (!(await this.hasBinary('mysqldump'))) {
+          throw new Error('CLI mysqldump tidak terpasang di host server.')
+        }
+        const args = [
+          '-h',
+          profile.host || '127.0.0.1',
+          '-P',
+          String(profile.port || 3306),
+          '-u',
+          profile.username || 'root',
+        ]
+        if (plainPassword) {
+          args.push(`-p${plainPassword}`)
+        }
+        args.push(targetDb)
+        if (scope === 'Selected Tables' && selectedTables.length > 0) {
+          args.push(...selectedTables)
+        }
+        const { stdout } = await execFileAsync('mysqldump', args, {
+          maxBuffer: 64 * 1024 * 1024,
+        })
+        payloadText = stdout
+      } else if (profile.engine === 'postgresql') {
+        if (!(await this.hasBinary('pg_dump'))) {
+          throw new Error('CLI pg_dump tidak terpasang di host server.')
+        }
+        const args = [
+          '-h',
+          profile.host || '127.0.0.1',
+          '-p',
+          String(profile.port || 5432),
+          '-U',
+          profile.username || 'postgres',
+          '-d',
+          targetDb,
+        ]
+        if (scope === 'Selected Tables') {
+          for (const t of selectedTables) {
+            args.push('-t', t)
+          }
+        }
+        const { stdout } = await execFileAsync('pg_dump', args, {
+          env: {
+            ...process.env,
+            PGPASSWORD: plainPassword,
+          },
+          maxBuffer: 64 * 1024 * 1024,
+        })
+        payloadText = stdout
+      } else if (profile.engine === 'mongodb') {
+        if (!(await this.hasBinary('mongodump'))) {
+          throw new Error('CLI mongodump tidak terpasang di host server.')
+        }
+        const archiveFile = outPath.replace(/\.json$/, '.archive.gz')
+        const args = [
+          '--host',
+          profile.host || '127.0.0.1',
+          '--port',
+          String(profile.port || 27017),
+          '--db',
+          targetDb,
+          '--gzip',
+          `--archive=${archiveFile}`,
+        ]
+        if (profile.username) {
+          args.push('--username', profile.username)
+        }
+        if (plainPassword) {
+          args.push('--password', plainPassword)
+        }
+        await execFileAsync('mongodump', args, { timeout: 120_000 })
+        buf = fs.readFileSync(archiveFile)
+      }
+    }
+
+    if (payloadText === null && buf === null) {
+      if (profile.engine === 'mongodb') {
       const collections: Record<string, unknown[]> = {}
       for (const coll of selectedTables) {
         const res = await adapter.executeQuery(
@@ -277,9 +389,17 @@ export class BackupService {
       }
       payloadText = blocks.join('\n')
     }
+    }
 
-    const buf = Buffer.from(payloadText, 'utf8')
-    fs.writeFileSync(outPath, buf)
+    if (!buf) {
+      buf = Buffer.from(payloadText ?? '', 'utf8')
+      fs.writeFileSync(outPath, buf)
+    }
+
+    const finalFileName =
+      input.mode === 'native' && profile.engine === 'mongodb'
+        ? fileName.replace(/\.json$/, '.archive.gz')
+        : fileName
 
     const record: BackupSnapshotRecord = {
       id: `bkp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -289,7 +409,7 @@ export class BackupService {
       database: targetDb,
       scope,
       tablesCount: selectedTables.length,
-      fileName,
+      fileName: finalFileName,
       sizeBytes: buf.byteLength,
       checksumSha256: sha256Hex(buf),
       createdAt: new Date().toISOString(),

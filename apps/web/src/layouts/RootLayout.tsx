@@ -2,6 +2,7 @@ import { Suspense, useEffect } from 'react'
 import { Outlet } from '@tanstack/react-router'
 import { KeyboardShortcutsModal } from '../components/dialogs/KeyboardShortcutsModal'
 import { CommandPalette } from '../components/navigation/CommandPalette'
+import { FloatingMusicPlayer } from '../components/plugins/FloatingMusicPlayer'
 import { useIsDesktop } from '../hooks/useIsDesktop'
 import { useCommandPaletteStore } from '../stores/commandPaletteStore'
 import { useSidebarStore } from '../stores/sidebarStore'
@@ -86,6 +87,7 @@ export function RootLayout() {
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
       />
+      <FloatingMusicPlayer />
     </>
   )
 }

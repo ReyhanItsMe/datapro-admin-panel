@@ -1,0 +1,13 @@
+services:
+  datapro:
+    build: .
+    container_name: datapro-admin-panel
+    ports:
+      - '8080:8080'
+    volumes:
+      - ./storage:/app/storage
+      - ./config.json:/app/config.json
+    environment:
+      - NODE_ENV=production
+      - LOG_LEVEL=info
+    restart: unless-stopped

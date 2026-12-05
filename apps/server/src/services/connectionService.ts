@@ -11,10 +11,29 @@ import type {
   ConnectionTestResult,
   DatabaseAdapter,
   DatabaseEngineId,
+  SslOptionsConfig,
 } from '@datapro/contracts'
 import { decryptSecret, encryptSecret } from '@datapro/security'
 import { resolveConfigPath, type RuntimeConfig } from '../config/authConfig.js'
 import { resolveStorageDir } from './settingsService.js'
+import { sshTunnelService } from './sshTunnelService.js'
+
+export interface StoredSshTunnelConfig {
+  enabled: boolean
+  host: string
+  port: number
+  username: string
+  authMethod: 'password' | 'privateKey'
+  encryptedPassword?: string
+  encryptedPrivateKey?: string
+}
+
+export interface StoredSslConfig {
+  ca?: string
+  cert?: string
+  encryptedKey?: string
+  rejectUnauthorized?: boolean
+}
 
 export interface StoredConnectionRecord {
   id: string
@@ -28,6 +47,8 @@ export interface StoredConnectionRecord {
   encryptedPassword?: string
   filePath?: string
   ssl: boolean
+  sslConfig?: StoredSslConfig
+  sshTunnel?: StoredSshTunnelConfig
   lastLatencyMs?: number
   lastTestedAt?: string
 }
@@ -44,6 +65,14 @@ export interface ConnectionProfilePublic {
   filePath?: string
   ssl: boolean
   hasPassword: boolean
+  hasCustomSsl: boolean
+  sslRejectUnauthorized: boolean
+  sshEnabled: boolean
+  sshHost?: string
+  sshPort?: number
+  sshUsername?: string
+  sshAuthMethod?: 'password' | 'privateKey'
+  hasSshSecret?: boolean
   status: 'connected' | 'disconnected' | 'error'
   lastLatencyMs?: number
   lastTestedAt?: string
@@ -60,6 +89,17 @@ export interface UpsertConnectionInput {
   password?: string
   filePath?: string
   ssl?: boolean
+  sslCa?: string
+  sslCert?: string
+  sslKey?: string
+  sslRejectUnauthorized?: boolean
+  sshEnabled?: boolean
+  sshHost?: string
+  sshPort?: number
+  sshUsername?: string
+  sshAuthMethod?: 'password' | 'privateKey'
+  sshPassword?: string
+  sshPrivateKey?: string
 }
 
 export class ConnectionService {
@@ -156,6 +196,21 @@ export class ConnectionService {
       filePath: record.filePath,
       ssl: record.ssl,
       hasPassword: Boolean(record.encryptedPassword),
+      hasCustomSsl: Boolean(
+        record.sslConfig?.ca ||
+          record.sslConfig?.cert ||
+          record.sslConfig?.encryptedKey,
+      ),
+      sslRejectUnauthorized: record.sslConfig?.rejectUnauthorized ?? true,
+      sshEnabled: Boolean(record.sshTunnel?.enabled),
+      sshHost: record.sshTunnel?.host,
+      sshPort: record.sshTunnel?.port,
+      sshUsername: record.sshTunnel?.username,
+      sshAuthMethod: record.sshTunnel?.authMethod,
+      hasSshSecret: Boolean(
+        record.sshTunnel?.encryptedPassword ||
+          record.sshTunnel?.encryptedPrivateKey,
+      ),
       status: connected ? 'connected' : 'disconnected',
       lastLatencyMs: record.lastLatencyMs,
       lastTestedAt: record.lastTestedAt ?? 'Belum diuji',
@@ -165,14 +220,30 @@ export class ConnectionService {
   private toConnectionConfig(
     record: StoredConnectionRecord,
     config: RuntimeConfig,
+    overrideHostPort?: { host: string; port: number },
   ): ConnectionConfig {
+    let sslOptions: SslOptionsConfig | undefined
+    if (record.ssl && record.sslConfig) {
+      sslOptions = {
+        ca: record.sslConfig.ca || undefined,
+        cert: record.sslConfig.cert || undefined,
+        key: record.sslConfig.encryptedKey
+          ? decryptSecret(
+              record.sslConfig.encryptedKey,
+              config.auth.blowfishSecret,
+            )
+          : undefined,
+        rejectUnauthorized: record.sslConfig.rejectUnauthorized,
+      }
+    }
+
     return {
       id: record.id,
       name: record.name,
       engine: record.engine,
       group: record.group,
-      host: record.host,
-      port: record.port,
+      host: overrideHostPort?.host ?? record.host,
+      port: overrideHostPort?.port ?? record.port,
       database: record.database,
       username: record.username,
       password: record.encryptedPassword
@@ -180,6 +251,58 @@ export class ConnectionService {
         : undefined,
       filePath: record.filePath,
       ssl: record.ssl,
+      sslOptions,
+    }
+  }
+
+  private buildSslConfig(
+    config: RuntimeConfig,
+    input: Partial<UpsertConnectionInput>,
+    existing?: StoredSslConfig,
+  ): StoredSslConfig | undefined {
+    const ca = input.sslCa !== undefined ? input.sslCa.trim() : existing?.ca
+    const cert =
+      input.sslCert !== undefined ? input.sslCert.trim() : existing?.cert
+    const encryptedKey =
+      input.sslKey !== undefined && input.sslKey.trim() !== ''
+        ? encryptSecret(input.sslKey.trim(), config.auth.blowfishSecret)
+        : existing?.encryptedKey
+    const rejectUnauthorized =
+      input.sslRejectUnauthorized ?? existing?.rejectUnauthorized ?? true
+
+    if (!ca && !cert && !encryptedKey && rejectUnauthorized === true) {
+      return undefined
+    }
+    return {
+      ca: ca || undefined,
+      cert: cert || undefined,
+      encryptedKey,
+      rejectUnauthorized,
+    }
+  }
+
+  private buildSshTunnelConfig(
+    config: RuntimeConfig,
+    input: Partial<UpsertConnectionInput>,
+    existing?: StoredSshTunnelConfig,
+  ): StoredSshTunnelConfig | undefined {
+    const enabled = input.sshEnabled ?? existing?.enabled ?? false
+    if (!enabled) return undefined
+
+    return {
+      enabled: true,
+      host: input.sshHost?.trim() ?? existing?.host ?? '',
+      port: input.sshPort ?? existing?.port ?? 22,
+      username: input.sshUsername?.trim() ?? existing?.username ?? 'root',
+      authMethod: input.sshAuthMethod ?? existing?.authMethod ?? 'password',
+      encryptedPassword:
+        input.sshPassword !== undefined && input.sshPassword !== ''
+          ? encryptSecret(input.sshPassword, config.auth.blowfishSecret)
+          : existing?.encryptedPassword,
+      encryptedPrivateKey:
+        input.sshPrivateKey !== undefined && input.sshPrivateKey.trim() !== ''
+          ? encryptSecret(input.sshPrivateKey, config.auth.blowfishSecret)
+          : existing?.encryptedPrivateKey,
     }
   }
 
@@ -234,6 +357,8 @@ export class ConnectionService {
           : undefined,
       filePath: isSqlite ? input.filePath?.trim() : undefined,
       ssl: isSqlite ? false : Boolean(input.ssl),
+      sslConfig: isSqlite ? undefined : this.buildSslConfig(config, input),
+      sshTunnel: isSqlite ? undefined : this.buildSshTunnelConfig(config, input),
       lastTestedAt: 'Belum diuji',
     }
 
@@ -277,6 +402,12 @@ export class ConnectionService {
         ? (input.filePath?.trim() ?? existing.filePath)
         : undefined,
       ssl: isSqlite ? false : (input.ssl ?? existing.ssl),
+      sslConfig: isSqlite
+        ? undefined
+        : this.buildSslConfig(config, input, existing.sslConfig),
+      sshTunnel: isSqlite
+        ? undefined
+        : this.buildSshTunnelConfig(config, input, existing.sshTunnel),
     }
 
     records[idx] = updated
@@ -293,10 +424,38 @@ export class ConnectionService {
     if (adapter?.isConnected(id)) {
       await adapter.disconnect(id)
     }
+    await sshTunnelService.closeTunnel(id)
 
     const next = records.filter((rec) => rec.id !== id)
     this.writeRecords(config, next)
     return true
+  }
+
+  private async openRecordSshTunnel(
+    tunnelKey: string,
+    record: StoredConnectionRecord,
+    config: RuntimeConfig,
+  ): Promise<{ host: string; port: number } | undefined> {
+    const ssh = record.sshTunnel
+    if (!ssh?.enabled || record.engine === 'sqlite') return undefined
+    if (!ssh.host) {
+      throw new Error('SSH Host wajib diisi saat SSH Tunnel diaktifkan.')
+    }
+
+    const endpoint = await sshTunnelService.openTunnel(tunnelKey, {
+      sshHost: ssh.host,
+      sshPort: ssh.port || 22,
+      sshUsername: ssh.username || 'root',
+      sshPassword: ssh.encryptedPassword
+        ? decryptSecret(ssh.encryptedPassword, config.auth.blowfishSecret)
+        : undefined,
+      sshPrivateKey: ssh.encryptedPrivateKey
+        ? decryptSecret(ssh.encryptedPrivateKey, config.auth.blowfishSecret)
+        : undefined,
+      targetHost: record.host,
+      targetPort: record.port,
+    })
+    return { host: endpoint.localHost, port: endpoint.localPort }
   }
 
   async testConnection(
@@ -319,23 +478,34 @@ export class ConnectionService {
       }
     }
 
-    const result = await adapter.testConnection(
-      this.toConnectionConfig(record, config),
-    )
+    const testTunnelKey = `${record.id}:test`
+    let overrideHostPort: { host: string; port: number } | undefined
+    try {
+      overrideHostPort = await this.openRecordSshTunnel(
+        testTunnelKey,
+        record,
+        config,
+      )
+      const result = await adapter.testConnection(
+        this.toConnectionConfig(record, config, overrideHostPort),
+      )
 
-    if (result.ok) {
-      records[idx] = {
-        ...record,
-        lastLatencyMs: result.latencyMs,
-        lastTestedAt: new Date().toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
+      if (result.ok) {
+        records[idx] = {
+          ...record,
+          lastLatencyMs: result.latencyMs,
+          lastTestedAt: new Date().toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        }
+        this.writeRecords(config, records)
       }
-      this.writeRecords(config, records)
-    }
 
-    return result
+      return result
+    } finally {
+      await sshTunnelService.closeTunnel(testTunnelKey)
+    }
   }
 
   async connect(
@@ -354,7 +524,19 @@ export class ConnectionService {
       )
     }
 
-    await adapter.connect(this.toConnectionConfig(record, config))
+    const overrideHostPort = await this.openRecordSshTunnel(
+      record.id,
+      record,
+      config,
+    )
+    try {
+      await adapter.connect(
+        this.toConnectionConfig(record, config, overrideHostPort),
+      )
+    } catch (err) {
+      await sshTunnelService.closeTunnel(record.id)
+      throw err
+    }
     return this.toPublicProfile(record)
   }
 
@@ -371,6 +553,7 @@ export class ConnectionService {
     if (adapter?.isConnected(id)) {
       await adapter.disconnect(id)
     }
+    await sshTunnelService.closeTunnel(id)
 
     return this.toPublicProfile(record)
   }

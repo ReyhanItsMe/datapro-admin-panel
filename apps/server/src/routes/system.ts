@@ -28,7 +28,7 @@ export async function registerSystemRoutes(
         success: true,
         data: {
           name: 'DataPro Admin Panel',
-          version: '0.17.0',
+          version: '0.21.1',
           environment: process.env.NODE_ENV ?? 'development',
           host: config.server.host,
           port: config.server.port,

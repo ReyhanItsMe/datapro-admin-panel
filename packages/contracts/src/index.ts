@@ -8,6 +8,13 @@ export type DatabaseEngineId =
 
 export type ConnectionGroupId = 'Local' | 'Development' | 'Production'
 
+export interface SslOptionsConfig {
+  ca?: string
+  cert?: string
+  key?: string
+  rejectUnauthorized?: boolean
+}
+
 export interface ConnectionConfig {
   id: string
   name: string
@@ -20,6 +27,7 @@ export interface ConnectionConfig {
   password?: string
   filePath?: string
   ssl: boolean
+  sslOptions?: SslOptionsConfig
 }
 
 export interface ConnectionTestResult {

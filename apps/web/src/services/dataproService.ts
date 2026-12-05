@@ -1,6 +1,7 @@
 import type {
   AppSettingsDto,
   AuthSessionDto,
+  BackupCapabilitiesDto,
   BackupScheduleDto,
   BackupScheduleInterval,
   BackupSnapshotDto,
@@ -21,12 +22,19 @@ import type {
   QueryExecuteResultDto,
   QueryHistoryDto,
   QueryHistoryRecordDto,
+  RoutinesAndTriggersDto,
   ServerCollationInfoDto,
+  ServerImportPreviewRequestDto,
+  ServerImportPreviewResultDto,
+  ServerImportRequestDto,
+  ServerImportResultDto,
+  MusicTrackDto,
+  MusicTrackListDto,
   SystemHealthDto,
   SystemInfoDto,
   TableMetadataDto,
 } from '../types/api'
-import { apiClient } from './apiClient'
+import { apiClient, getApiCsrfToken } from './apiClient'
 
 export const systemService = {
   getHealth: () => apiClient.get<SystemHealthDto>('/system/health'),
@@ -99,6 +107,24 @@ export const explorerService = {
       `/connections/${connectionId}/collation`,
       { collation },
     ),
+  getRoutines: (connectionId: string, database?: string) => {
+    const qs = database ? `?database=${encodeURIComponent(database)}` : ''
+    return apiClient.get<RoutinesAndTriggersDto>(
+      `/connections/${connectionId}/routines${qs}`,
+    )
+  },
+  createDatabase: (
+    connectionId: string,
+    payload: { name: string; charset?: string; collation?: string },
+  ) =>
+    apiClient.post<{ name: string }>(
+      `/connections/${connectionId}/databases`,
+      payload,
+    ),
+  dropDatabase: (connectionId: string, dbName: string) =>
+    apiClient.delete<{ deleted: boolean }>(
+      `/connections/${connectionId}/databases/${encodeURIComponent(dbName)}`,
+    ),
 }
 
 export const queryService = {
@@ -106,6 +132,16 @@ export const queryService = {
     apiClient.post<QueryExecuteResultDto>(
       `/connections/${connectionId}/query`,
       payload,
+      {
+        timeoutMs: payload.timeoutMs
+          ? payload.timeoutMs + 5000
+          : 60_000,
+      },
+    ),
+  cancel: (connectionId: string, queryId: string) =>
+    apiClient.post<{ cancelled: boolean; message: string }>(
+      `/connections/${connectionId}/query/cancel`,
+      { queryId },
     ),
   getHistory: (connectionId: string) =>
     apiClient.get<QueryHistoryDto[]>(
@@ -117,20 +153,47 @@ export const queryService = {
 }
 
 export const transferService = {
-  exportData: (payload: ExportRequestDto) =>
-    apiClient.post<{ downloadUrl: string; fileName: string }>(
-      '/export',
-      payload,
-    ),
+  exportBlob: async (payload: ExportRequestDto): Promise<Blob> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    }
+    const csrf = getApiCsrfToken()
+    if (csrf) headers['X-CSRF-Token'] = csrf
+
+    const response = await fetch('/api/v1/export', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify(payload),
+    })
+    if (!response.ok) {
+      const err = (await response.json().catch(() => null)) as {
+        message?: string
+      } | null
+      throw new Error(err?.message ?? 'Gagal mengekspor data dari server.')
+    }
+    return response.blob()
+  },
+  importPreview: (payload: ServerImportPreviewRequestDto) =>
+    apiClient.post<ServerImportPreviewResultDto>('/import/preview', payload, {
+      timeoutMs: 60_000,
+    }),
+  importServer: (payload: ServerImportRequestDto) =>
+    apiClient.post<ServerImportResultDto>('/import', payload, {
+      timeoutMs: 120_000,
+    }),
 }
 
 export const backupService = {
+  capabilities: () =>
+    apiClient.get<BackupCapabilitiesDto>('/backup/capabilities'),
   list: () => apiClient.get<BackupSnapshotDto[]>('/backup'),
   create: (payload: {
     connectionId: string
     database?: string
     scope?: 'Full Database' | 'Selected Tables'
     tables?: string[]
+    mode?: 'logical' | 'native'
   }) => apiClient.post<BackupSnapshotDto>('/backup', payload),
   restore: (backupId: string) =>
     apiClient.post<{ restored: boolean; checksumVerified: boolean }>(
@@ -162,6 +225,15 @@ export const monitoringService = {
   clearLogs: () => apiClient.delete<{ cleared: boolean }>('/monitoring/logs'),
   getStreamUrl: (intervalMs = 1500) =>
     `/api/v1/monitoring/stream?intervalMs=${intervalMs}`,
+  getWsUrl: (intervalMs = 1500) => {
+    const proto =
+      typeof window !== 'undefined' && window.location.protocol === 'https:'
+        ? 'wss:'
+        : 'ws:'
+    const host =
+      typeof window !== 'undefined' ? window.location.host : '127.0.0.1:5173'
+    return `${proto}//${host}/ws/monitoring?intervalMs=${intervalMs}`
+  },
 }
 
 export const dbUsersService = {
@@ -180,6 +252,14 @@ export const dbUsersService = {
     database?: string
     role?: 'read' | 'readWrite' | 'admin'
   }) => apiClient.post<{ created: boolean }>('/db-users', payload),
+  updatePrivileges: (payload: {
+    connectionId: string
+    username: string
+    host?: string
+    database?: string
+    role: 'read' | 'readWrite' | 'admin'
+  }) =>
+    apiClient.patch<{ updated: boolean }>('/db-users/privileges', payload),
   remove: (payload: {
     connectionId: string
     username: string
@@ -201,6 +281,19 @@ export const pluginsService = {
   }) => apiClient.post<PluginManifestDto>('/plugins', payload),
   remove: (pluginId: string) =>
     apiClient.delete<{ deleted: boolean }>(`/plugins/${pluginId}`),
+}
+
+export const musicPluginService = {
+  listTracks: () =>
+    apiClient.get<MusicTrackListDto>('/plugins/music-player/tracks'),
+  uploadTrack: (payload: { filename: string; contentBase64: string }) =>
+    apiClient.post<MusicTrackDto>('/plugins/music-player/tracks', payload, {
+      timeoutMs: 60_000,
+    }),
+  deleteTrack: (filename: string) =>
+    apiClient.delete<{ deleted: boolean }>(
+      `/plugins/music-player/tracks/${encodeURIComponent(filename)}`,
+    ),
 }
 
 export const settingsService = {

@@ -908,8 +908,8 @@ export function DataBrowserPage() {
       ) : (
         <>
           <section className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:flex-1">
                 <CustomSelect
                   value={activeConnId}
                   onChange={(val) => {
@@ -918,7 +918,7 @@ export function DataBrowserPage() {
                     setManualTableName('')
                   }}
                   options={connOptions}
-                  className="w-full min-w-[160px] sm:w-48"
+                  className="w-full sm:w-48"
                 />
                 {databases.length > 1 ? (
                   <CustomSelect
@@ -929,7 +929,7 @@ export function DataBrowserPage() {
                     }}
                     options={dbOptions}
                     placeholder="Pilih database"
-                    className="w-full min-w-[150px] sm:w-44"
+                    className="w-full sm:w-44"
                   />
                 ) : null}
                 <CustomSelect
@@ -937,10 +937,10 @@ export function DataBrowserPage() {
                   onChange={setManualTableName}
                   options={tableOptions}
                   placeholder="Belum ada tabel"
-                  className="w-full min-w-[160px] sm:w-48"
+                  className="w-full sm:w-48"
                 />
 
-                <div className="relative min-w-[160px] flex-1">
+                <div className="relative w-full sm:min-w-[180px] sm:flex-1">
                   <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
                   <input
                     type="text"
@@ -955,7 +955,7 @@ export function DataBrowserPage() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0 lg:justify-end">
                 {selectedCount > 0 ? (
                   <button
                     type="button"
@@ -1208,7 +1208,7 @@ export function DataBrowserPage() {
             ? `Edit Baris (${activeTableName})`
             : `Tambah Baris Baru (${activeTableName})`
         }
-        description="Perubahan langsung disimpan ke file SQLite melalui query SQL."
+        description="Perubahan langsung disimpan ke database aktif melalui operasi driver/SQL."
       >
         <form onSubmit={handleSaveRow} className="space-y-3">
           {columnNames.map((col) => (

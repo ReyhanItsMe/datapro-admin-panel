@@ -13,6 +13,7 @@ const createBackupSchema = z.object({
     .optional()
     .default('Full Database'),
   tables: z.array(z.string()).optional(),
+  mode: z.enum(['logical', 'native']).optional().default('logical'),
 })
 
 const createScheduleSchema = z.object({
@@ -35,6 +36,14 @@ export function registerBackupRoutes(
   getConfig: () => RuntimeConfig,
 ) {
   const requireAuth = createAuthPreHandler(getConfig)
+
+  app.get('/api/v1/backup/capabilities', { preHandler: requireAuth }, async () => {
+    const capabilities = await backupService.getCapabilities()
+    return {
+      success: true,
+      data: capabilities,
+    }
+  })
 
   app.get('/api/v1/backup', { preHandler: requireAuth }, async () => {
     const config = getConfig()

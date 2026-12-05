@@ -1,18 +1,25 @@
-import { useEffect, useState } from 'react'
-import { Blocks, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Blocks, Music2, Plus, Trash2, UploadCloud } from 'lucide-react'
 import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
 import { CustomModal } from '../../components/dialogs/CustomModal'
 import { CustomSwitch } from '../../components/forms/CustomSwitch'
 import { AppShell } from '../../layouts/AppShell'
 import { ApiClientError } from '../../services/apiClient'
-import { pluginsService } from '../../services/dataproService'
+import { useMusicPlayerStore } from '../../stores/musicPlayerStore'
+import { usePluginStore } from '../../stores/pluginStore'
 import { useToastStore } from '../../stores/toastStore'
 import type { PluginManifestDto } from '../../types/api'
 
 export function PluginsPage() {
   const pushToast = useToastStore((state) => state.pushToast)
-  const [plugins, setPlugins] = useState<PluginManifestDto[]>([])
-  const [loading, setLoading] = useState(true)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const plugins = usePluginStore((state) => state.plugins)
+  const loading = usePluginStore((state) => state.loading)
+  const loadPlugins = usePluginStore((state) => state.loadPlugins)
+  const togglePlugin = usePluginStore((state) => state.togglePlugin)
+  const registerPlugin = usePluginStore((state) => state.registerPlugin)
+  const removePlugin = usePluginStore((state) => state.removePlugin)
+  const setMusicPlayerOpen = useMusicPlayerStore((state) => state.setOpen)
 
   const [addOpen, setAddOpen] = useState(false)
   const [pluginId, setPluginId] = useState('')
@@ -27,27 +34,12 @@ export function PluginsPage() {
   )
 
   useEffect(() => {
-    let cancelled = false
-    pluginsService
-      .list()
-      .then((list) => {
-        if (!cancelled) setPlugins(list)
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    void loadPlugins(true)
+  }, [loadPlugins])
 
   const handleToggle = async (plugin: PluginManifestDto, enabled: boolean) => {
     try {
-      const updated = await pluginsService.toggle(plugin.id, enabled)
-      setPlugins((prev) =>
-        prev.map((p) => (p.id === plugin.id ? updated : p)),
-      )
+      const updated = await togglePlugin(plugin.id, enabled)
       pushToast({
         title: `${updated.name} ${enabled ? 'diaktifkan' : 'dinonaktifkan'}`,
         variant: 'info',
@@ -66,7 +58,7 @@ export function PluginsPage() {
     event.preventDefault()
     setSaving(true)
     try {
-      const created = await pluginsService.register({
+      const created = await registerPlugin({
         id: pluginId,
         name: pluginName,
         version: pluginVersion,
@@ -76,7 +68,6 @@ export function PluginsPage() {
           .map((s) => s.trim())
           .filter(Boolean),
       })
-      setPlugins((prev) => [...prev, created])
       pushToast({
         title: `Plugin "${created.name}" terdaftar`,
         variant: 'success',
@@ -102,8 +93,7 @@ export function PluginsPage() {
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return
     try {
-      await pluginsService.remove(deleteTarget.id)
-      setPlugins((prev) => prev.filter((p) => p.id !== deleteTarget.id))
+      await removePlugin(deleteTarget.id)
       pushToast({ title: `Plugin "${deleteTarget.name}" dihapus`, variant: 'info' })
     } catch (error) {
       pushToast({
@@ -115,6 +105,46 @@ export function PluginsPage() {
     } finally {
       setDeleteTarget(null)
     }
+  }
+
+  const handleImportManifest = (file: File | undefined) => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(String(reader.result ?? '{}')) as {
+          id?: string
+          name?: string
+          version?: string
+          description?: string
+          permissions?: string[]
+        }
+        if (!parsed.id || !parsed.name || !parsed.version) {
+          throw new Error('Manifest JSON harus memiliki id, name, dan version.')
+        }
+        const created = await registerPlugin({
+          id: parsed.id,
+          name: parsed.name,
+          version: parsed.version,
+          description: parsed.description ?? '',
+          permissions: Array.isArray(parsed.permissions)
+            ? parsed.permissions
+            : [],
+        })
+        pushToast({
+          title: `Plugin "${created.name}" diimpor`,
+          variant: 'success',
+        })
+      } catch (err) {
+        pushToast({
+          title: 'Gagal mengimpor manifest JSON',
+          description:
+            err instanceof Error ? err.message : 'Format JSON tidak valid.',
+          variant: 'error',
+        })
+      }
+    }
+    reader.readAsText(file)
   }
 
   return (
@@ -129,21 +159,39 @@ export function PluginsPage() {
               Plugin Registry
             </h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Ekstensi modular yang dikelola langsung oleh backend registry (
+              Ekstensi modular per folder di `plugins/official/&lt;id&gt;/`,
+              `plugins/community/&lt;id&gt;/`, & registry kustom (
               {plugins.filter((p) => p.enabled).length} aktif / {plugins.length}{' '}
               total).
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setAddOpen(true)}
-          className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Daftarkan Plugin
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={(e) => handleImportManifest(e.target.files?.[0])}
+          />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            <UploadCloud className="h-3.5 w-3.5" />
+            Impor JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Daftarkan Plugin
+          </button>
+        </div>
       </section>
 
       {loading && plugins.length === 0 ? (
@@ -188,6 +236,18 @@ export function PluginsPage() {
                   ) : null}
                 </div>
 
+                {plugin.pluginDir ? (
+                  <p className="mt-2 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Folder Plugin: <code>{plugin.pluginDir}/</code>
+                  </p>
+                ) : null}
+
+                {plugin.tracksDir ? (
+                  <p className="mt-1 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Folder MP3: <code>{plugin.tracksDir}/</code>
+                  </p>
+                ) : null}
+
                 {plugin.permissions.length > 0 ? (
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {plugin.permissions.map((perm) => (
@@ -202,12 +262,22 @@ export function PluginsPage() {
                 ) : null}
               </div>
 
-              <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+              <div className="mt-4 flex items-center justify-between gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
                 <CustomSwitch
                   checked={plugin.enabled}
                   onChange={(enabled) => void handleToggle(plugin, enabled)}
                   label={plugin.enabled ? 'Aktif' : 'Nonaktif'}
                 />
+                {plugin.widget === 'floating-music-player' && plugin.enabled ? (
+                  <button
+                    type="button"
+                    onClick={() => setMusicPlayerOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-2.5 py-1.5 text-[11px] font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                  >
+                    <Music2 className="h-3.5 w-3.5" />
+                    Buka Player
+                  </button>
+                ) : null}
               </div>
             </div>
           ))}

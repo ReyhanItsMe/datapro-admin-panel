@@ -1,5 +1,6 @@
 import { isValidBlowfishSecret } from '@datapro/security'
 import fastifyCookie from '@fastify/cookie'
+import fastifyWebsocket from '@fastify/websocket'
 import Fastify from 'fastify'
 import {
   loadRuntimeConfig,
@@ -10,12 +11,14 @@ import { registerBackupRoutes } from '../routes/backup.js'
 import { registerConnectionRoutes } from '../routes/connections.js'
 import { registerDbUserRoutes } from '../routes/dbUsers.js'
 import { registerFilesystemRoutes } from '../routes/filesystem.js'
+import { registerImportExportRoutes } from '../routes/importExport.js'
 import { registerMonitoringRoutes } from '../routes/monitoring.js'
 import { registerPluginRoutes } from '../routes/plugins.js'
 import { registerQueryHistoryRoutes } from '../routes/queryHistory.js'
 import { registerSettingsRoutes } from '../routes/settings.js'
 import { registerSystemRoutes } from '../routes/system.js'
 import { backupService } from '../services/backupService.js'
+import { registerMonitoringWebsocket } from '../websocket/monitoringWs.js'
 
 export interface CreateServerOptions {
   getConfig?: () => RuntimeConfig
@@ -39,6 +42,7 @@ export function createServer(options: CreateServerOptions = {}) {
   })
 
   app.register(fastifyCookie)
+  app.register(fastifyWebsocket)
 
   app.setErrorHandler((error, _request, reply) => {
     const statusCode =
@@ -61,7 +65,9 @@ export function createServer(options: CreateServerOptions = {}) {
     registerConnectionRoutes(instance, getConfig)
     registerFilesystemRoutes(instance, getConfig)
     registerBackupRoutes(instance, getConfig)
+    registerImportExportRoutes(instance, getConfig)
     registerMonitoringRoutes(instance, getConfig)
+    registerMonitoringWebsocket(instance, getConfig)
     registerDbUserRoutes(instance, getConfig)
     registerPluginRoutes(instance, getConfig)
     registerQueryHistoryRoutes(instance, getConfig)

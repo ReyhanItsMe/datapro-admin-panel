@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -22,9 +22,11 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { useConnectionStore } from '../../features/connection-manager/connectionStore'
 import { ROUTES, type AppRoutePath } from '../../router/routes'
 import { authService } from '../../services/dataproService'
 import { useAuthStore } from '../../stores/authStore'
+import { usePluginStore } from '../../stores/pluginStore'
 import { useSidebarStore } from '../../stores/sidebarStore'
 import { useSplitViewStore } from '../../stores/splitViewStore'
 import { selectResolvedTheme, useThemeStore } from '../../stores/themeStore'
@@ -37,6 +39,7 @@ interface FeatureMenuItem {
   icon: LucideIcon
   to: AppRoutePath
   badge?: string
+  badgeTitle?: string
 }
 
 const PRIMARY_FEATURES: FeatureMenuItem[] = [
@@ -46,7 +49,6 @@ const PRIMARY_FEATURES: FeatureMenuItem[] = [
     label: 'Koneksi',
     icon: Server,
     to: ROUTES.CONNECTIONS,
-    badge: '6',
   },
   {
     id: 'explorer',
@@ -124,7 +126,50 @@ function FeatureSidebarContent({
   })
   const user = useAuthStore((state) => state.user)
   const signOut = useAuthStore((state) => state.signOut)
+  const connections = useConnectionStore((state) => state.connections)
+  const loadedConnections = useConnectionStore(
+    (state) => state.loadedFromServer,
+  )
+  const loadConnections = useConnectionStore((state) => state.loadConnections)
+  const plugins = usePluginStore((state) => state.plugins)
+  const loadedPlugins = usePluginStore((state) => state.loaded)
+  const loadPlugins = usePluginStore((state) => state.loadPlugins)
   const pushToast = useToastStore((state) => state.pushToast)
+
+  useEffect(() => {
+    if (!loadedConnections) {
+      void loadConnections()
+    }
+    if (!loadedPlugins) {
+      void loadPlugins()
+    }
+  }, [loadedConnections, loadConnections, loadedPlugins, loadPlugins])
+
+  const connectedCount = connections.filter(
+    (c) => c.status === 'connected',
+  ).length
+  const activePluginCount = plugins.filter((p) => p.enabled).length
+
+  const dynamicPrimaryFeatures: FeatureMenuItem[] = PRIMARY_FEATURES.map(
+    (item) =>
+      item.id === 'connections'
+        ? {
+            ...item,
+            badge: String(connections.length),
+            badgeTitle: `${connectedCount} terhubung dari ${connections.length} koneksi`,
+          }
+        : item,
+  )
+
+  const dynamicAdminFeatures: FeatureMenuItem[] = ADMIN_FEATURES.map((item) =>
+    item.id === 'plugins'
+      ? {
+          ...item,
+          badge: plugins.length > 0 ? String(plugins.length) : undefined,
+          badgeTitle: `${activePluginCount} aktif dari ${plugins.length} plugin`,
+        }
+      : item,
+  )
   const splitMode = useSplitViewStore((state) => state.mode)
   const activePane = useSplitViewStore((state) => state.activePane)
   const setActivePane = useSplitViewStore((state) => state.setActivePane)
@@ -228,8 +273,11 @@ function FeatureSidebarContent({
                     P2
                   </span>
                 ) : null}
-                {item.badge ? (
-                  <span className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] dark:border-neutral-800">
+                {item.badge !== undefined ? (
+                  <span
+                    title={item.badgeTitle}
+                    className="rounded border border-neutral-200 px-1.5 py-0.5 font-mono text-[10px] dark:border-neutral-800"
+                  >
                     {item.badge}
                   </span>
                 ) : null}
@@ -295,8 +343,8 @@ function FeatureSidebarContent({
 
       {/* Feature Navigation */}
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-        {renderSection('Fitur Utama', PRIMARY_FEATURES)}
-        {renderSection('Administrasi', ADMIN_FEATURES)}
+        {renderSection('Fitur Utama', dynamicPrimaryFeatures)}
+        {renderSection('Administrasi', dynamicAdminFeatures)}
         {renderSection('Sistem', SYSTEM_FEATURES)}
       </nav>
 

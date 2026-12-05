@@ -127,6 +127,17 @@ function createEmptyForm(): ConnectionFormValues {
     password: '',
     filePath: 'storage/local.sqlite',
     ssl: false,
+    sslCa: '',
+    sslCert: '',
+    sslKey: '',
+    sslRejectUnauthorized: true,
+    sshEnabled: false,
+    sshHost: '',
+    sshPort: '22',
+    sshUsername: 'root',
+    sshAuthMethod: 'password',
+    sshPassword: '',
+    sshPrivateKey: '',
   }
 }
 
@@ -203,6 +214,17 @@ export function ConnectionsPage() {
       password: '',
       filePath: conn.filePath ?? 'storage/local.sqlite',
       ssl: conn.ssl,
+      sslCa: '',
+      sslCert: '',
+      sslKey: '',
+      sslRejectUnauthorized: conn.sslRejectUnauthorized ?? true,
+      sshEnabled: conn.sshEnabled ?? false,
+      sshHost: conn.sshHost ?? '',
+      sshPort: conn.sshPort ? String(conn.sshPort) : '22',
+      sshUsername: conn.sshUsername ?? 'root',
+      sshAuthMethod: conn.sshAuthMethod ?? 'password',
+      sshPassword: '',
+      sshPrivateKey: '',
     })
     setFormErrors({})
     setShowPassword(false)
@@ -274,6 +296,19 @@ export function ConnectionsPage() {
       password: data.password,
       filePath: data.engine === 'sqlite' ? data.filePath : undefined,
       ssl: data.ssl,
+      sslCa: data.ssl && data.sslCa ? data.sslCa : undefined,
+      sslCert: data.ssl && data.sslCert ? data.sslCert : undefined,
+      sslKey: data.ssl && data.sslKey ? data.sslKey : undefined,
+      sslRejectUnauthorized: data.ssl ? data.sslRejectUnauthorized : undefined,
+      sshEnabled: data.engine === 'sqlite' ? false : Boolean(data.sshEnabled),
+      sshHost: data.sshEnabled ? data.sshHost : undefined,
+      sshPort: data.sshEnabled && data.sshPort ? Number(data.sshPort) : undefined,
+      sshUsername: data.sshEnabled ? data.sshUsername : undefined,
+      sshAuthMethod: data.sshEnabled ? data.sshAuthMethod : undefined,
+      sshPassword:
+        data.sshEnabled && data.sshPassword ? data.sshPassword : undefined,
+      sshPrivateKey:
+        data.sshEnabled && data.sshPrivateKey ? data.sshPrivateKey : undefined,
     }
 
     setSaving(true)
@@ -419,7 +454,7 @@ export function ConnectionsPage() {
       </section>
 
       {/* Filter Bar (Custom Tabs + Custom Select + Search) */}
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
+      <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between dark:border-neutral-800 dark:bg-[#121212]">
         <CustomTabs
           layoutId="connections-group-tabs"
           items={GROUP_TAB_ITEMS}
@@ -427,8 +462,8 @@ export function ConnectionsPage() {
           onChange={setGroupFilter}
         />
 
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="relative min-w-[160px] flex-1 sm:w-52">
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:w-auto">
+          <div className="relative w-full sm:w-52">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
             <input
               type="text"
@@ -443,7 +478,7 @@ export function ConnectionsPage() {
             value={engineFilter}
             onChange={setEngineFilter}
             options={ENGINE_FILTER_OPTIONS}
-            className="sm:w-44"
+            className="w-full sm:w-44"
           />
         </div>
       </section>
@@ -524,8 +559,17 @@ export function ConnectionsPage() {
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 dark:border-neutral-800 dark:bg-[#181818]">
                       <ShieldCheck className="h-3 w-3" />
-                      {conn.ssl ? 'SSL On' : 'Local Plain'}
+                      {conn.ssl
+                        ? conn.hasCustomSsl
+                          ? 'Custom TLS'
+                          : 'SSL On'
+                        : 'Local Plain'}
                     </span>
+                    {conn.sshEnabled ? (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono dark:border-neutral-800 dark:bg-[#181818]">
+                        SSH:{conn.sshHost}
+                      </span>
+                    ) : null}
                     <span className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 dark:border-neutral-800 dark:bg-[#181818]">
                       <Activity className="h-3 w-3" />
                       {conn.latencyMs > 0 ? `${conn.latencyMs} ms` : '-'} ·{' '}
@@ -822,20 +866,221 @@ export function ConnectionsPage() {
           ) : null}
 
           {formValues.engine !== 'sqlite' ? (
-            <CustomSwitch
-              checked={formValues.ssl}
-              onChange={(ssl) => setFormValues((prev) => ({ ...prev, ssl }))}
-              label="Aktifkan Koneksi TLS / SSL"
-              description={
-                formValues.engine === 'mysql' || formValues.engine === 'mariadb'
-                  ? 'Wajib aktif untuk TiDB Cloud (port 4000) & managed MySQL/MariaDB.'
-                  : formValues.engine === 'mongodb'
-                    ? 'Aktifkan untuk MongoDB Atlas (.mongodb.net) & koneksi TLS.'
-                    : formValues.engine === 'redis'
-                      ? 'Aktifkan untuk Upstash / Redis Cloud (TLS).'
-                      : 'Direkomendasikan untuk server Development & Production (Supabase/Neon/RDS).'
-              }
-            />
+            <div className="space-y-3 rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 dark:border-neutral-800 dark:bg-[#151515]">
+              <CustomSwitch
+                checked={formValues.ssl}
+                onChange={(ssl) => setFormValues((prev) => ({ ...prev, ssl }))}
+                label="Aktifkan Koneksi TLS / SSL"
+                description={
+                  formValues.engine === 'mysql' || formValues.engine === 'mariadb'
+                    ? 'Wajib aktif untuk TiDB Cloud (port 4000) & managed MySQL/MariaDB.'
+                    : formValues.engine === 'mongodb'
+                      ? 'Aktifkan untuk MongoDB Atlas (.mongodb.net) & koneksi TLS.'
+                      : formValues.engine === 'redis'
+                        ? 'Aktifkan untuk Upstash / Redis Cloud (TLS).'
+                        : 'Direkomendasikan untuk server Development & Production (Supabase/Neon/RDS).'
+                }
+              />
+
+              {formValues.ssl ? (
+                <div className="space-y-2.5 border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
+                  <CustomSwitch
+                    checked={formValues.sslRejectUnauthorized ?? true}
+                    onChange={(sslRejectUnauthorized) =>
+                      setFormValues((prev) => ({
+                        ...prev,
+                        sslRejectUnauthorized,
+                      }))
+                    }
+                    label="Verifikasi Sertifikat Server (rejectUnauthorized)"
+                  />
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                      CA Certificate (PEM, opsional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={formValues.sslCa ?? ''}
+                      onChange={(e) =>
+                        setFormValues((prev) => ({
+                          ...prev,
+                          sslCa: e.target.value,
+                        }))
+                      }
+                      placeholder="-----BEGIN CERTIFICATE-----"
+                      className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white dark:focus:border-white"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                        Client Cert (PEM, opsional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={formValues.sslCert ?? ''}
+                        onChange={(e) =>
+                          setFormValues((prev) => ({
+                            ...prev,
+                            sslCert: e.target.value,
+                          }))
+                        }
+                        placeholder="-----BEGIN CERTIFICATE-----"
+                        className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white dark:focus:border-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                        Client Key (PEM, terenkripsi)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={formValues.sslKey ?? ''}
+                        onChange={(e) =>
+                          setFormValues((prev) => ({
+                            ...prev,
+                            sslKey: e.target.value,
+                          }))
+                        }
+                        placeholder="-----BEGIN PRIVATE KEY-----"
+                        className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white dark:focus:border-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
+                <CustomSwitch
+                  checked={formValues.sshEnabled ?? false}
+                  onChange={(sshEnabled) =>
+                    setFormValues((prev) => ({ ...prev, sshEnabled }))
+                  }
+                  label="Aktifkan SSH Tunnel (Bastion / Jump Host)"
+                  description="Teruskan port database secara aman lewat koneksi SSH terenkripsi."
+                />
+
+                {formValues.sshEnabled ? (
+                  <div className="mt-2.5 space-y-2.5">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                          SSH Host
+                        </label>
+                        <input
+                          type="text"
+                          value={formValues.sshHost ?? ''}
+                          onChange={(e) =>
+                            setFormValues((prev) => ({
+                              ...prev,
+                              sshHost: e.target.value,
+                            }))
+                          }
+                          placeholder="bastion.example.com"
+                          className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                          SSH Port
+                        </label>
+                        <input
+                          type="text"
+                          value={formValues.sshPort ?? '22'}
+                          onChange={(e) =>
+                            setFormValues((prev) => ({
+                              ...prev,
+                              sshPort: e.target.value,
+                            }))
+                          }
+                          className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                          SSH Username
+                        </label>
+                        <input
+                          type="text"
+                          value={formValues.sshUsername ?? ''}
+                          onChange={(e) =>
+                            setFormValues((prev) => ({
+                              ...prev,
+                              sshUsername: e.target.value,
+                            }))
+                          }
+                          placeholder="ubuntu"
+                          className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white"
+                        />
+                      </div>
+                      <CustomSelect
+                        label="Metode Autentikasi SSH"
+                        value={formValues.sshAuthMethod ?? 'password'}
+                        onChange={(sshAuthMethod) =>
+                          setFormValues((prev) => ({
+                            ...prev,
+                            sshAuthMethod,
+                          }))
+                        }
+                        options={[
+                          { value: 'password', label: 'Password' },
+                          { value: 'privateKey', label: 'Private Key (PEM)' },
+                        ]}
+                      />
+                    </div>
+
+                    {formValues.sshAuthMethod === 'privateKey' ? (
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                          SSH Private Key (PEM, terenkripsi)
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={formValues.sshPrivateKey ?? ''}
+                          onChange={(e) =>
+                            setFormValues((prev) => ({
+                              ...prev,
+                              sshPrivateKey: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            editingId
+                              ? 'Biarkan kosong jika tidak berubah'
+                              : '-----BEGIN OPENSSH PRIVATE KEY-----'
+                          }
+                          className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                          SSH Password (terenkripsi)
+                        </label>
+                        <input
+                          type="password"
+                          value={formValues.sshPassword ?? ''}
+                          onChange={(e) =>
+                            setFormValues((prev) => ({
+                              ...prev,
+                              sshPassword: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            editingId
+                              ? 'Biarkan kosong jika tidak berubah'
+                              : 'Masukkan password SSH'
+                          }
+                          className="w-full rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#1b1b1b] dark:text-white"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            </div>
           ) : null}
 
           <div className="flex items-center justify-end gap-2 border-t border-neutral-200 pt-3.5 dark:border-neutral-800">

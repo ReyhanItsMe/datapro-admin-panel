@@ -14,13 +14,18 @@ import {
   KeyRound,
   Link2,
   ListTree,
+  Plus,
   RefreshCw,
   Search,
   Server,
   Table2,
   TableProperties,
   Terminal,
+  Trash2,
+  Workflow,
 } from 'lucide-react'
+import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
+import { CustomModal } from '../../components/dialogs/CustomModal'
 import {
   CustomSelect,
   type SelectOption,
@@ -38,11 +43,12 @@ import type {
   ColumnMetaDto,
   DatabaseTableEntryDto,
   IndexMetaDto,
+  RoutinesAndTriggersDto,
   TableMetadataDto,
 } from '../../types/api'
 import { quoteSqlId } from '../../utils/sqlIdentifier'
 
-type ExplorerTab = 'columns' | 'indexes' | 'foreignKeys' | 'ddl'
+type ExplorerTab = 'columns' | 'indexes' | 'foreignKeys' | 'ddl' | 'routines'
 
 const ENGINE_EXPLORER_TABS = [
   { id: 'sql' as const, label: 'SQL Schema', icon: Table2 },
@@ -54,6 +60,7 @@ const TAB_ITEMS = [
   { id: 'columns', label: 'Kolom', icon: Columns3 },
   { id: 'indexes', label: 'Indexes', icon: ListTree },
   { id: 'foreignKeys', label: 'Relasi / FK', icon: Link2 },
+  { id: 'routines', label: 'Procedures & Triggers', icon: Workflow },
   { id: 'ddl', label: 'SQL DDL', icon: Code2 },
 ] as const
 
@@ -167,6 +174,9 @@ export function ExplorerPage() {
     (state) => state.databasesByConnection,
   )
   const setDatabaseTables = useSidebarStore((state) => state.setDatabaseTables)
+  const setConnectionObjects = useSidebarStore(
+    (state) => state.setConnectionObjects,
+  )
 
   const [engineOverride, setEngineOverride] = useState<ActiveEngineKind | null>(
     null,
@@ -244,6 +254,13 @@ export function ExplorerPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<ExplorerTab>('columns')
   const [columnFilter, setColumnFilter] = useState('')
+
+  const [routinesData, setRoutinesData] =
+    useState<RoutinesAndTriggersDto | null>(null)
+  const [createDbOpen, setCreateDbOpen] = useState(false)
+  const [newDbName, setNewDbName] = useState('')
+  const [creatingDb, setCreatingDb] = useState(false)
+  const [dropDbConfirm, setDropDbConfirm] = useState(false)
 
   useEffect(() => {
     void loadConnections()
@@ -344,6 +361,78 @@ export function ExplorerPage() {
       cancelled = true
     }
   }, [activeConnId, activeDatabase, activeTableName])
+
+  useEffect(() => {
+    if (activeTab !== 'routines' || !activeConnId) return
+    let cancelled = false
+    explorerService
+      .getRoutines(activeConnId, activeDatabase || undefined)
+      .then((data) => {
+        if (!cancelled) setRoutinesData(data)
+      })
+      .catch(() => {
+        if (!cancelled) setRoutinesData(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeTab, activeConnId, activeDatabase])
+
+  const handleCreateDatabase = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault()
+    if (!activeConnId || !newDbName.trim()) return
+    setCreatingDb(true)
+    try {
+      const created = await explorerService.createDatabase(activeConnId, {
+        name: newDbName.trim(),
+      })
+      const dbs = await explorerService.getDatabases(activeConnId)
+      setDatabasesState(dbs)
+      setConnectionObjects(activeConnId, dbs, tables)
+      setManualDatabase(created.name)
+      setNewDbName('')
+      setCreateDbOpen(false)
+      pushToast({
+        title: `Database "${created.name}" dibuat`,
+        variant: 'success',
+      })
+    } catch (error) {
+      pushToast({
+        title: 'Gagal membuat database',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi ditolak.',
+        variant: 'error',
+      })
+    } finally {
+      setCreatingDb(false)
+    }
+  }
+
+  const handleDropDatabase = async () => {
+    if (!activeConnId || !activeDatabase) return
+    try {
+      await explorerService.dropDatabase(activeConnId, activeDatabase)
+      const dbs = await explorerService.getDatabases(activeConnId)
+      setDatabasesState(dbs)
+      setConnectionObjects(activeConnId, dbs, [])
+      setManualDatabase(dbs[0] ?? '')
+      pushToast({
+        title: `Database "${activeDatabase}" dihapus`,
+        variant: 'info',
+      })
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menghapus database',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi ditolak.',
+        variant: 'error',
+      })
+    } finally {
+      setDropDbConfirm(false)
+    }
+  }
 
   const connOptions: SelectOption<string>[] = useMemo(
     () =>
@@ -451,8 +540,8 @@ export function ExplorerPage() {
         </section>
       ) : (
         <>
-          <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#121212]">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+          <section className="flex flex-col gap-4 rounded-xl border border-neutral-200 bg-white p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between dark:border-neutral-800 dark:bg-[#121212]">
+            <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:flex-1">
               <CustomSelect
                 value={activeConnId}
                 onChange={(val) => {
@@ -461,7 +550,7 @@ export function ExplorerPage() {
                   setManualTableName('')
                 }}
                 options={connOptions}
-                className="w-full min-w-[160px] sm:w-52"
+                className="w-full sm:w-52"
               />
               {databases.length > 1 ? (
                 <CustomSelect
@@ -472,7 +561,7 @@ export function ExplorerPage() {
                   }}
                   options={dbOptions}
                   placeholder="Pilih database"
-                  className="w-full min-w-[150px] sm:w-44"
+                  className="w-full sm:w-44"
                 />
               ) : null}
               <CustomSelect
@@ -480,7 +569,7 @@ export function ExplorerPage() {
                 onChange={setManualTableName}
                 options={tableOptions}
                 placeholder="Belum ada tabel"
-                className="w-full min-w-[160px] sm:w-52"
+                className="w-full sm:w-52"
               />
               {metadata ? (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
@@ -495,7 +584,30 @@ export function ExplorerPage() {
               ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:justify-end">
+              {activeConnection?.engine !== 'sqlite' &&
+              activeConnection?.engine !== 'redis' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setCreateDbOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Buat DB
+                  </button>
+                  {activeDatabase ? (
+                    <button
+                      type="button"
+                      onClick={() => setDropDbConfirm(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Hapus DB
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
               <button
                 type="button"
                 disabled={loadingMeta || !activeConnId || !activeTableName}
@@ -532,8 +644,8 @@ export function ExplorerPage() {
             </div>
           ) : tables.length === 0 ? (
             <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-400">
-              Database ini belum memiliki tabel. Buat tabel via Query Workspace
-              atau pilih file SQLite lain.
+              Database ini belum memiliki tabel. Buat tabel via Structure Manager /
+              Query Workspace atau pilih database lain.
             </div>
           ) : metadata ? (
             <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
@@ -678,6 +790,86 @@ export function ExplorerPage() {
                 )
               ) : null}
 
+              {activeTab === 'routines' ? (
+                <div className="space-y-4 p-5">
+                  {!routinesData ? (
+                    <div className="p-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                      Memuat Stored Procedures, Functions & Triggers...
+                    </div>
+                  ) : !routinesData.supported ? (
+                    <div className="p-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                      Engine {routinesData.engine.toUpperCase()} tidak
+                      menggunakan Stored Procedures / Triggers SQL.
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <h4 className="mb-2 text-xs font-semibold text-neutral-950 dark:text-white">
+                          Stored Procedures & Functions (
+                          {routinesData.routines.length})
+                        </h4>
+                        {routinesData.routines.length === 0 ? (
+                          <p className="rounded-lg border border-dashed border-neutral-200 p-4 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
+                            Tidak ada procedure atau function pada database ini.
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-neutral-200 rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+                            {routinesData.routines.map((rt) => (
+                              <div key={rt.name} className="space-y-1.5 p-4">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
+                                    {rt.name}
+                                  </span>
+                                  <span className="rounded border border-neutral-200 px-2 py-0.5 font-mono text-[10px] dark:border-neutral-800">
+                                    {rt.type} · {rt.returnType}
+                                  </span>
+                                </div>
+                                {rt.definition ? (
+                                  <pre className="overflow-x-auto rounded-lg bg-neutral-50 p-2.5 font-mono text-[11px] text-neutral-700 dark:bg-[#171717] dark:text-neutral-300">
+                                    {rt.definition}
+                                  </pre>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <h4 className="mb-2 text-xs font-semibold text-neutral-950 dark:text-white">
+                          Triggers ({routinesData.triggers.length})
+                        </h4>
+                        {routinesData.triggers.length === 0 ? (
+                          <p className="rounded-lg border border-dashed border-neutral-200 p-4 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
+                            Tidak ada trigger pada database ini.
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-neutral-200 rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+                            {routinesData.triggers.map((tg) => (
+                              <div key={tg.name} className="space-y-1.5 p-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
+                                    {tg.name}
+                                  </span>
+                                  <span className="rounded border border-neutral-200 px-2 py-0.5 font-mono text-[10px] dark:border-neutral-800">
+                                    {tg.timing} {tg.event} ON {tg.table}
+                                  </span>
+                                </div>
+                                {tg.statement ? (
+                                  <pre className="overflow-x-auto rounded-lg bg-neutral-50 p-2.5 font-mono text-[11px] text-neutral-700 dark:bg-[#171717] dark:text-neutral-300">
+                                    {tg.statement}
+                                  </pre>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : null}
+
               {activeTab === 'ddl' ? (
                 <div className="p-5">
                   <div className="mb-3 flex items-center justify-between">
@@ -708,6 +900,55 @@ export function ExplorerPage() {
           ) : null}
         </>
       )}
+
+      <CustomModal
+        open={createDbOpen}
+        onClose={() => setCreateDbOpen(false)}
+        title="Buat Database Baru"
+        description={`Menjalankan CREATE DATABASE pada koneksi ${activeConnection?.name ?? '-'}.`}
+      >
+        <form onSubmit={handleCreateDatabase} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Nama Database
+            </label>
+            <input
+              type="text"
+              required
+              value={newDbName}
+              onChange={(e) => setNewDbName(e.target.value)}
+              placeholder="misal: analytics_prod"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+            />
+          </div>
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+            <button
+              type="button"
+              onClick={() => setCreateDbOpen(false)}
+              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:text-neutral-300"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={creatingDb}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+            >
+              {creatingDb ? 'Membuat...' : 'Buat Database'}
+            </button>
+          </div>
+        </form>
+      </CustomModal>
+
+      <ConfirmDialog
+        open={dropDbConfirm}
+        onClose={() => setDropDbConfirm(false)}
+        onConfirm={() => void handleDropDatabase()}
+        title={`Hapus Database "${activeDatabase}"?`}
+        description="Perintah DROP DATABASE akan menghapus seluruh tabel dan data di dalam database ini secara permanen."
+        confirmLabel="Hapus Database"
+        destructive
+      />
     </AppShell>
   )
 }

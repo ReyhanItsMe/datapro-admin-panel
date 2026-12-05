@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
+  KeyRound,
   Plus,
   RefreshCw,
   Server,
@@ -79,6 +80,14 @@ export function UsersPage() {
 
   const [deleteTarget, setDeleteTarget] =
     useState<DatabaseEngineUserDto | null>(null)
+
+  const [editTarget, setEditTarget] = useState<DatabaseEngineUserDto | null>(
+    null,
+  )
+  const [editRole, setEditRole] = useState<'read' | 'readWrite' | 'admin'>(
+    'readWrite',
+  )
+  const [updatingPriv, setUpdatingPriv] = useState(false)
 
   const fetchUsers = useCallback(async (connId: string) => {
     if (!connId) return
@@ -208,6 +217,41 @@ export function UsersPage() {
     }
   }
 
+  const handleUpdatePrivileges = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault()
+    if (!activeConnId || !editTarget) return
+    setUpdatingPriv(true)
+    try {
+      await dbUsersService.updatePrivileges({
+        connectionId: activeConnId,
+        username: editTarget.username,
+        host: editTarget.host,
+        database: activeConnection?.database,
+        role: editRole,
+      })
+      pushToast({
+        title: `Hak akses "${editTarget.username}" diperbarui`,
+        description: `Role diset ke ${editRole}`,
+        variant: 'success',
+      })
+      setEditTarget(null)
+      await fetchUsers(activeConnId)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal memperbarui hak akses',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Periksa hak GRANT/ALTER akun aktif.',
+        variant: 'error',
+      })
+    } finally {
+      setUpdatingPriv(false)
+    }
+  }
+
   return (
     <AppShell title="Users & Permissions">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -241,12 +285,12 @@ export function UsersPage() {
         </section>
       ) : (
         <>
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
+          <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between dark:border-neutral-800 dark:bg-[#121212]">
             <CustomSelect
               value={activeConnId}
               onChange={setManualConnId}
               options={connOptions}
-              className="w-full min-w-[180px] sm:w-64"
+              className="w-full sm:w-64"
             />
 
             <div className="flex flex-wrap items-center gap-2">
@@ -334,14 +378,31 @@ export function UsersPage() {
                             {u.canLogin ? 'Login aktif' : 'Disabled'}
                           </td>
                           <td className="px-4 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(u)}
-                              aria-label={`Hapus user ${u.username}`}
-                              className="rounded p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditTarget(u)
+                                  setEditRole(
+                                    u.isSuperuser ? 'admin' : 'readWrite',
+                                  )
+                                }}
+                                aria-label={`Ubah hak akses ${u.username}`}
+                                title="Ubah hak akses (GRANT/REVOKE)"
+                                className="inline-flex items-center gap-1 rounded border border-neutral-200 px-2 py-1 text-[11px] font-medium text-neutral-600 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                              >
+                                <KeyRound className="h-3 w-3" />
+                                Hak Akses
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(u)}
+                                aria-label={`Hapus user ${u.username}`}
+                                className="rounded p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -426,6 +487,42 @@ export function UsersPage() {
               className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
             >
               {saving ? 'Menyimpan...' : 'Buat User'}
+            </button>
+          </div>
+        </form>
+      </CustomModal>
+
+      <CustomModal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title="Ubah Hak Akses User"
+        description={
+          editTarget
+            ? `${editTarget.username}@${editTarget.host} pada ${activeConnection?.database ?? '-'}`
+            : ''
+        }
+      >
+        <form onSubmit={handleUpdatePrivileges} className="space-y-4">
+          <CustomSelect
+            label="Tingkat Akses Baru (GRANT / ALTER ROLE)"
+            value={editRole}
+            onChange={setEditRole}
+            options={ROLE_OPTIONS}
+          />
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:text-neutral-300"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={updatingPriv}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+            >
+              {updatingPriv ? 'Menyimpan...' : 'Terapkan Hak Akses'}
             </button>
           </div>
         </form>

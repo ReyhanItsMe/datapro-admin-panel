@@ -113,7 +113,10 @@ export function buildPostgresPoolConfig(
 
   if (config.ssl) {
     poolConfig.ssl = {
-      rejectUnauthorized: false,
+      rejectUnauthorized: config.sslOptions?.rejectUnauthorized ?? false,
+      ...(config.sslOptions?.ca ? { ca: config.sslOptions.ca } : {}),
+      ...(config.sslOptions?.cert ? { cert: config.sslOptions.cert } : {}),
+      ...(config.sslOptions?.key ? { key: config.sslOptions.key } : {}),
     }
   }
 

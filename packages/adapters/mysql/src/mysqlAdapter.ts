@@ -111,7 +111,10 @@ export function buildMysqlConnectionOptions(
   if (config.ssl) {
     options.ssl = {
       minVersion: 'TLSv1.2',
-      rejectUnauthorized: true,
+      rejectUnauthorized: config.sslOptions?.rejectUnauthorized ?? true,
+      ...(config.sslOptions?.ca ? { ca: config.sslOptions.ca } : {}),
+      ...(config.sslOptions?.cert ? { cert: config.sslOptions.cert } : {}),
+      ...(config.sslOptions?.key ? { key: config.sslOptions.key } : {}),
     }
   }
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql'
+import { format as formatSql } from 'sql-formatter'
 import {
   DndContext,
   KeyboardSensor,
@@ -37,7 +38,9 @@ import {
   Play,
   Plus,
   Server,
+  SlidersHorizontal,
   Sparkles,
+  Square,
   Table2,
   X,
 } from 'lucide-react'
@@ -225,6 +228,8 @@ export function QueryEditorPage() {
   const [quickTableValue, setQuickTableValue] = useState<string>('')
   const [bottomTab, setBottomTab] = useState<BottomPanelTab>('results')
   const [running, setRunning] = useState(false)
+  const [timeoutSec, setTimeoutSec] = useState('30')
+  const activeQueryIdRef = useRef<string | null>(null)
   const [result, setResult] = useState<QueryResultState>({
     columns: [],
     rows: [],
@@ -232,6 +237,18 @@ export function QueryEditorPage() {
     hasExecuted: false,
   })
   const [destructiveConfirmOpen, setDestructiveConfirmOpen] = useState(false)
+
+  // Visual Query Builder state
+  const [builderOpen, setBuilderOpen] = useState(false)
+  const [vbTable, setVbTable] = useState('')
+  const [vbColumns, setVbColumns] = useState<string[]>([])
+  const [vbSelectedCols, setVbSelectedCols] = useState<string[]>([])
+  const [vbWhereCol, setVbWhereCol] = useState('')
+  const [vbWhereOp, setVbWhereOp] = useState('=')
+  const [vbWhereVal, setVbWhereVal] = useState('')
+  const [vbOrderCol, setVbOrderCol] = useState('')
+  const [vbOrderDir, setVbOrderDir] = useState<'ASC' | 'DESC'>('ASC')
+  const [vbLimit, setVbLimit] = useState('50')
 
   useEffect(() => {
     void loadConnections()
@@ -380,6 +397,80 @@ export function QueryEditorPage() {
     tablesByDatabase,
   ])
 
+  const effectiveVbTable = useMemo(() => {
+    if (vbTable && activeTables.some((t) => t.name === vbTable)) return vbTable
+    return activeTables[0]?.name ?? ''
+  }, [vbTable, activeTables])
+
+  useEffect(() => {
+    if (
+      !builderOpen ||
+      !activeConnection ||
+      activeConnection.status !== 'connected' ||
+      !effectiveVbTable
+    ) {
+      return
+    }
+    let cancelled = false
+    explorerService
+      .getTableMetadata(
+        activeConnection.id,
+        effectiveVbTable,
+        activeDatabase || undefined,
+      )
+      .then((meta) => {
+        if (!cancelled) {
+          const cols = meta.columns.map((c) => c.name)
+          setVbColumns(cols)
+          setVbSelectedCols(cols)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVbColumns([])
+          setVbSelectedCols([])
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [builderOpen, activeConnection, effectiveVbTable, activeDatabase])
+
+  const buildVisualSql = (): string => {
+    if (!effectiveVbTable) return ''
+    const qTable = quoteSqlId(effectiveVbTable, activeConnection?.engine)
+    const selectList =
+      vbSelectedCols.length === 0 || vbSelectedCols.length === vbColumns.length
+        ? '*'
+        : vbSelectedCols
+            .map((c) => quoteSqlId(c, activeConnection?.engine))
+            .join(', ')
+    const parts = [`SELECT ${selectList}`, `FROM ${qTable}`]
+    if (vbWhereCol) {
+      const qCol = quoteSqlId(vbWhereCol, activeConnection?.engine)
+      if (vbWhereOp === 'IS NULL' || vbWhereOp === 'IS NOT NULL') {
+        parts.push(`WHERE ${qCol} ${vbWhereOp}`)
+      } else if (vbWhereVal.trim() !== '') {
+        const raw = vbWhereVal.trim()
+        const lit =
+          /^-?\d+(\.\d+)?$/.test(raw) && vbWhereOp !== 'LIKE'
+            ? raw
+            : `'${raw.replace(/'/g, "''")}'`
+        parts.push(`WHERE ${qCol} ${vbWhereOp} ${lit}`)
+      }
+    }
+    if (vbOrderCol) {
+      parts.push(
+        `ORDER BY ${quoteSqlId(vbOrderCol, activeConnection?.engine)} ${vbOrderDir}`,
+      )
+    }
+    const lim = Number.parseInt(vbLimit, 10)
+    if (Number.isFinite(lim) && lim > 0) {
+      parts.push(`LIMIT ${lim}`)
+    }
+    return `${parts.join('\n')};`
+  }
+
   const quickTableOptions: SelectOption<string>[] = useMemo(
     () =>
       activeTables.map((t) => ({
@@ -483,6 +574,11 @@ export function QueryEditorPage() {
       return
     }
 
+    const queryId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    activeQueryIdRef.current = queryId
+    const timeoutMs =
+      Number(timeoutSec) > 0 ? Number(timeoutSec) * 1000 : undefined
+
     setRunning(true)
     const startedAt = performance.now()
     try {
@@ -490,6 +586,8 @@ export function QueryEditorPage() {
         query: sqlText,
         database: activeDatabase || undefined,
         limit: maxResultRows,
+        timeoutMs,
+        queryId,
       })
 
       setResult({
@@ -559,6 +657,7 @@ export function QueryEditorPage() {
         variant: 'error',
       })
     } finally {
+      activeQueryIdRef.current = null
       setRunning(false)
       void queryService
         .listGlobalHistory()
@@ -580,6 +679,17 @@ export function QueryEditorPage() {
           ),
         )
         .catch(() => {})
+    }
+  }
+
+  const handleCancelQuery = async () => {
+    const qId = activeQueryIdRef.current
+    if (!qId || !activeConnection) return
+    try {
+      await queryService.cancel(activeConnection.id, qId)
+      pushToast({ title: 'Permintaan pembatalan dikirim', variant: 'info' })
+    } catch {
+      // ignore cancel error
     }
   }
 
@@ -644,13 +754,35 @@ export function QueryEditorPage() {
   }
 
   const handleFormatSql = () => {
-    const formatted = activeTab.sqlText
-      .replace(/\b(select|from|where|order by|group by|limit)\b/gi, (m) =>
-        m.toUpperCase(),
-      )
-      .trim()
-    updateActiveSql(formatted)
-    pushToast({ title: 'Keyword SQL dirapikan', variant: 'info' })
+    if (!activeTab.sqlText.trim()) return
+    const language =
+      activeConnection?.engine === 'mysql'
+        ? 'mysql'
+        : activeConnection?.engine === 'mariadb'
+          ? 'mariadb'
+          : activeConnection?.engine === 'sqlite'
+            ? 'sqlite'
+            : 'postgresql'
+    try {
+      const formatted = formatSql(activeTab.sqlText, {
+        language,
+        tabWidth: 2,
+        keywordCase: 'upper',
+      })
+      updateActiveSql(formatted)
+      pushToast({
+        title: `Query dirapikan (${language.toUpperCase()})`,
+        variant: 'info',
+      })
+    } catch {
+      const fallback = activeTab.sqlText
+        .replace(/\b(select|from|where|order by|group by|limit)\b/gi, (m) =>
+          m.toUpperCase(),
+        )
+        .trim()
+      updateActiveSql(fallback)
+      pushToast({ title: 'Keyword SQL dirapikan', variant: 'info' })
+    }
   }
 
   const handleExport = (format: 'csv' | 'json') => {
@@ -704,8 +836,8 @@ export function QueryEditorPage() {
   return (
     <AppShell title="Query Workspace">
       {/* Toolbar */}
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+      <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between dark:border-neutral-800 dark:bg-[#121212]">
+        <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:flex-1">
           <CustomSelect
             value={selectedConnId}
             onChange={(val) => {
@@ -715,7 +847,7 @@ export function QueryEditorPage() {
             }}
             options={connectionOptions}
             placeholder="Belum ada koneksi"
-            className="w-full min-w-[160px] sm:w-56"
+            className="w-full sm:w-56"
           />
           {databases.length > 1 ? (
             <CustomSelect
@@ -726,7 +858,7 @@ export function QueryEditorPage() {
               }}
               options={dbOptions}
               placeholder="Pilih database"
-              className="w-full min-w-[150px] sm:w-44"
+              className="w-full sm:w-44"
             />
           ) : null}
           {quickTableOptions.length > 0 ? (
@@ -762,12 +894,29 @@ export function QueryEditorPage() {
                     ? 'Sisipkan perintah Redis...'
                     : 'Sisipkan SELECT tabel...'
               }
-              className="w-full min-w-[160px] sm:w-56"
+              className="w-full sm:w-56"
             />
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:justify-end">
+          {activeConnection?.engine !== 'mongodb' &&
+          activeConnection?.engine !== 'redis' &&
+          activeTables.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setBuilderOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                builderOpen
+                  ? 'border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-neutral-950'
+                  : 'border-neutral-200 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Visual Builder
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={handleFormatSql}
@@ -795,6 +944,29 @@ export function QueryEditorPage() {
             JSON
           </button>
 
+          <CustomSelect
+            value={timeoutSec}
+            onChange={setTimeoutSec}
+            options={[
+              { value: '10', label: 'Timeout 10d' },
+              { value: '30', label: 'Timeout 30d' },
+              { value: '60', label: 'Timeout 60d' },
+              { value: '0', label: 'Tanpa Batas' },
+            ]}
+            className="w-32"
+          />
+
+          {running ? (
+            <button
+              type="button"
+              onClick={() => void handleCancelQuery()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-600 transition hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-400"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+              Batal
+            </button>
+          ) : null}
+
           <button
             type="button"
             disabled={running}
@@ -810,6 +982,166 @@ export function QueryEditorPage() {
           </button>
         </div>
       </section>
+
+      {/* Visual Query Builder */}
+      {builderOpen && activeTables.length > 0 ? (
+        <section className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-xs font-semibold text-neutral-950 dark:text-white">
+                Visual Query Builder
+              </h3>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                Susun kueri SELECT tanpa mengetik sintaks manual.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const sqlBuilt = buildVisualSql()
+                  if (sqlBuilt) updateActiveSql(sqlBuilt)
+                }}
+                className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                Terapkan ke Editor
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const sqlBuilt = buildVisualSql()
+                  if (sqlBuilt) {
+                    updateActiveSql(sqlBuilt)
+                    void executeQueryNow(sqlBuilt)
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+              >
+                <Play className="h-3 w-3 fill-current" />
+                Terapkan & Jalankan
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <CustomSelect
+              label="Tabel"
+              value={effectiveVbTable}
+              onChange={(val) => {
+                setVbTable(val)
+                setVbWhereCol('')
+                setVbOrderCol('')
+              }}
+              options={activeTables.map((t) => ({
+                value: t.name,
+                label: t.name,
+              }))}
+            />
+            <CustomSelect
+              label="Filter WHERE"
+              value={vbWhereCol}
+              onChange={setVbWhereCol}
+              options={[
+                { value: '', label: '(Tanpa filter)' },
+                ...vbColumns.map((c) => ({ value: c, label: c })),
+              ]}
+            />
+            <CustomSelect
+              label="Operator"
+              value={vbWhereOp}
+              onChange={setVbWhereOp}
+              options={[
+                { value: '=', label: '=' },
+                { value: '!=', label: '!=' },
+                { value: 'LIKE', label: 'LIKE' },
+                { value: '>', label: '>' },
+                { value: '<', label: '<' },
+                { value: 'IS NULL', label: 'IS NULL' },
+                { value: 'IS NOT NULL', label: 'IS NOT NULL' },
+              ]}
+            />
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                Nilai Filter
+              </label>
+              <input
+                type="text"
+                value={vbWhereVal}
+                disabled={vbWhereOp === 'IS NULL' || vbWhereOp === 'IS NOT NULL'}
+                onChange={(e) => setVbWhereVal(e.target.value)}
+                placeholder="misal: active atau %mail%"
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 disabled:opacity-40 dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <CustomSelect
+                label="Urutkan"
+                value={vbOrderCol}
+                onChange={setVbOrderCol}
+                options={[
+                  { value: '', label: 'Default' },
+                  ...vbColumns.map((c) => ({ value: c, label: c })),
+                ]}
+              />
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                  Arah / Limit
+                </label>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVbOrderDir((d) => (d === 'ASC' ? 'DESC' : 'ASC'))
+                    }
+                    className="rounded-lg border border-neutral-200 px-2 py-2 font-mono text-[11px] dark:border-neutral-800"
+                  >
+                    {vbOrderDir}
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5000}
+                    value={vbLimit}
+                    onChange={(e) => setVbLimit(e.target.value)}
+                    className="w-16 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-2 font-mono text-xs dark:border-neutral-800 dark:bg-[#181818]"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {vbColumns.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-neutral-200 pt-2.5 dark:border-neutral-800">
+              <span className="mr-1 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                Kolom:
+              </span>
+              {vbColumns.map((col) => {
+                const selected = vbSelectedCols.includes(col)
+                return (
+                  <button
+                    key={col}
+                    type="button"
+                    onClick={() =>
+                      setVbSelectedCols((prev) =>
+                        prev.includes(col)
+                          ? prev.filter((c) => c !== col)
+                          : [...prev, col],
+                      )
+                    }
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
+                      selected
+                        ? 'border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-neutral-950'
+                        : 'border-neutral-200 text-neutral-500 dark:border-neutral-800 dark:text-neutral-400'
+                    }`}
+                  >
+                    {col}
+                  </button>
+                )
+              })}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* Resizable Split Pane: CodeMirror Editor & Result Grid */}
       <ResizableSplitPane

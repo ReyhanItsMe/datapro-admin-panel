@@ -119,34 +119,80 @@ export function MonitoringPage() {
     if (!liveEnabled) return
 
     let closed = false
-    const source = new EventSource(
-      monitoringService.getStreamUrl(Number(intervalMs)),
-      { withCredentials: true },
-    )
+    let ws: WebSocket | null = null
+    let source: EventSource | null = null
+    let openedWs = false
 
-    const onSnapshot = (event: MessageEvent<string>) => {
-      if (closed) return
-      try {
-        const parsed = JSON.parse(event.data) as MonitoringSnapshotDto
-        setStreamStatus('live')
-        pushSample(parsed)
-      } catch {
-        // ignore malformed chunk
+    const startSseFallback = () => {
+      if (closed || source) return
+      source = new EventSource(
+        monitoringService.getStreamUrl(Number(intervalMs)),
+        { withCredentials: true },
+      )
+      const onSnapshot = (event: MessageEvent<string>) => {
+        if (closed) return
+        try {
+          const parsed = JSON.parse(event.data) as MonitoringSnapshotDto
+          setStreamStatus('live')
+          pushSample(parsed)
+        } catch {
+          // ignore malformed chunk
+        }
+      }
+      source.addEventListener('snapshot', onSnapshot as EventListener)
+      source.onopen = () => {
+        if (!closed) setStreamStatus('live')
+      }
+      source.onerror = () => {
+        if (!closed) setStreamStatus('reconnecting')
       }
     }
 
-    source.addEventListener('snapshot', onSnapshot as EventListener)
-    source.onopen = () => {
-      if (!closed) setStreamStatus('live')
-    }
-    source.onerror = () => {
-      if (!closed) setStreamStatus('reconnecting')
+    try {
+      ws = new WebSocket(monitoringService.getWsUrl(Number(intervalMs)))
+      ws.onopen = () => {
+        openedWs = true
+        if (!closed) setStreamStatus('live')
+      }
+      ws.onmessage = (event) => {
+        if (closed) return
+        try {
+          const msg = JSON.parse(String(event.data)) as {
+            type?: string
+            data?: MonitoringSnapshotDto
+          }
+          if (msg.type === 'snapshot' && msg.data) {
+            setStreamStatus('live')
+            pushSample(msg.data)
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      }
+      ws.onerror = () => {
+        if (!closed && !openedWs) {
+          startSseFallback()
+        }
+      }
+      ws.onclose = () => {
+        if (!closed && !openedWs) {
+          startSseFallback()
+        } else if (!closed) {
+          setStreamStatus('reconnecting')
+        }
+      }
+    } catch {
+      startSseFallback()
     }
 
     return () => {
       closed = true
-      source.removeEventListener('snapshot', onSnapshot as EventListener)
-      source.close()
+      if (ws) {
+        ws.close()
+      }
+      if (source) {
+        source.close()
+      }
     }
   }, [liveEnabled, intervalMs, pushSample])
 

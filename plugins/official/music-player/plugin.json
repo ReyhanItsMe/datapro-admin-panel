@@ -1,0 +1,11 @@
+{
+  "id": "music-player",
+  "name": "Floating Music Player",
+  "version": "1.0.0",
+  "description": "Pemutar musik MP3 lokal mengambang dengan tombol Play/Pause, Next/Prev, Shuffle, Repeat, seek bar, popup draggable, dan kontinuitas pemutaran lintas halaman maupun refresh.",
+  "permissions": ["ui:floating-widget", "filesystem:plugin-audio"],
+  "compatible": true,
+  "enabled": true,
+  "widget": "floating-music-player",
+  "tracksDir": "plugins/official/music-player/tracks"
+}

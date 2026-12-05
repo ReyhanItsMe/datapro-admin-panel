@@ -2,7 +2,7 @@
 
 Universal, local-first, cross-platform database administration platform.
 
-**Current Version:** `0.17.0`  
+**Current Version:** `0.21.1`  
 **Architecture:** Modular Monolith (npm Workspaces)
 
 ## Workspace Layout

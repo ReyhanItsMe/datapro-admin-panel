@@ -79,7 +79,16 @@ export function buildRedisOptions(config: ConnectionConfig): RedisOptions {
     opts.password = config.password
   }
   if (config.ssl) {
-    opts.tls = {}
+    opts.tls = config.sslOptions
+      ? {
+          ...(config.sslOptions.rejectUnauthorized !== undefined
+            ? { rejectUnauthorized: config.sslOptions.rejectUnauthorized }
+            : {}),
+          ...(config.sslOptions.ca ? { ca: config.sslOptions.ca } : {}),
+          ...(config.sslOptions.cert ? { cert: config.sslOptions.cert } : {}),
+          ...(config.sslOptions.key ? { key: config.sslOptions.key } : {}),
+        }
+      : {}
   }
 
   return opts

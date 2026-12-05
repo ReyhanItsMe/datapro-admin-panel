@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
+  AlertTriangle,
   CheckCircle2,
   Database,
   Download,
@@ -19,14 +20,17 @@ import { useConnectionStore } from '../../features/connection-manager/connection
 import { AppShell } from '../../layouts/AppShell'
 import { ROUTES } from '../../router/routes'
 import { ApiClientError } from '../../services/apiClient'
-import { explorerService, queryService } from '../../services/dataproService'
+import {
+  explorerService,
+  transferService,
+} from '../../services/dataproService'
 import { useSidebarStore } from '../../stores/sidebarStore'
 import { useToastStore } from '../../stores/toastStore'
 import type { DatabaseTableEntryDto } from '../../types/api'
-import { quoteSqlId } from '../../utils/sqlIdentifier'
 
 type ModeTab = 'export' | 'import'
-type ExportFormat = 'sql' | 'csv' | 'json' | 'tsv'
+type ExportFormat = 'sql' | 'csv' | 'json' | 'tsv' | 'xml' | 'xlsx'
+type ImportFormat = 'sql' | 'csv' | 'tsv' | 'json' | 'xlsx'
 
 const MODE_TABS = [
   { id: 'export', label: 'Export Data', icon: Download },
@@ -38,7 +42,33 @@ const FORMAT_OPTIONS: SelectOption<ExportFormat>[] = [
   { value: 'csv', label: 'CSV (.csv)', description: 'Comma-separated values' },
   { value: 'json', label: 'JSON (.json)', description: 'Array of objects' },
   { value: 'tsv', label: 'TSV (.tsv)', description: 'Tab-separated values' },
+  { value: 'xml', label: 'XML (.xml)', description: 'Structured XML dataset' },
+  {
+    value: 'xlsx',
+    label: 'Excel Workbook (.xlsx)',
+    description: 'Multi-sheet Excel XLSX (server)',
+  },
 ]
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  const chunkSize = 0x8000
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function detectImportFormat(filename: string): ImportFormat | null {
+  const lower = filename.toLowerCase()
+  if (lower.endsWith('.sql')) return 'sql'
+  if (lower.endsWith('.csv')) return 'csv'
+  if (lower.endsWith('.tsv')) return 'tsv'
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) return 'xlsx'
+  return null
+}
 
 export function ImportExportPage() {
   const connections = useConnectionStore((state) => state.connections)
@@ -78,11 +108,6 @@ export function ImportExportPage() {
     return connectedConnections[0]?.id ?? ''
   }, [manualConnId, selectedConnectionId, connectedConnections])
 
-  const activeConnectionEngine = useMemo(
-    () => connectedConnections.find((c) => c.id === activeConnId)?.engine,
-    [connectedConnections, activeConnId],
-  )
-
   const [databasesState, setDatabasesState] = useState<string[]>([])
   const databases = useMemo(() => {
     if (!activeConnId) return []
@@ -112,13 +137,24 @@ export function ImportExportPage() {
   const [exporting, setExporting] = useState(false)
 
   const [dragOver, setDragOver] = useState(false)
+  const [importTargetTable, setImportTargetTable] = useState('')
+  const [targetTableColumns, setTargetTableColumns] = useState<string[]>([])
+  const [parsingPreview, setParsingPreview] = useState(false)
   const [selectedFile, setSelectedFile] = useState<{
     name: string
     sizeLabel: string
+    format: ImportFormat | null
     valid: boolean
-    rawText: string
+    rawText?: string
+    contentBase64?: string
+    rowCount: number
+    previewRows: Array<Record<string, unknown>>
+    sheets: string[]
+    activeSheet: string
+    parseError?: string
   } | null>(null)
   const [importing, setImporting] = useState(false)
+  const [importProgress, setImportProgress] = useState<string | null>(null)
 
   useEffect(() => {
     void loadConnections()
@@ -200,84 +236,13 @@ export function ImportExportPage() {
 
     setExporting(true)
     try {
-      const collected: Record<string, Array<Record<string, unknown>>> = {}
-      const sqlBlocks: string[] = []
-
-      for (const tableName of selectedTables) {
-        const quotedTable = quoteSqlId(tableName, activeConnectionEngine)
-        const res = await queryService.execute(activeConnId, {
-          query: `SELECT * FROM ${quotedTable} LIMIT 5000;`,
-          database: activeDatabase || undefined,
-          limit: 5000,
-        })
-        collected[tableName] = res.rows
-
-        if (format === 'sql') {
-          if (includeSchema) {
-            const meta = await explorerService.getTableMetadata(
-              activeConnId,
-              tableName,
-              activeDatabase || undefined,
-            )
-            const colsDef = meta.columns
-              .map(
-                (c) =>
-                  `  ${quoteSqlId(c.name, activeConnectionEngine)} ${c.dataType}`,
-              )
-              .join(',\n')
-            sqlBlocks.push(
-              `CREATE TABLE IF NOT EXISTS ${quotedTable} (\n${colsDef}\n);`,
-            )
-          }
-          for (const row of res.rows) {
-            const cols = Object.keys(row)
-              .map((c) => quoteSqlId(c, activeConnectionEngine))
-              .join(', ')
-            const vals = Object.values(row)
-              .map((v) =>
-                v === null
-                  ? 'NULL'
-                  : typeof v === 'number'
-                    ? String(v)
-                    : `'${String(v).replace(/'/g, "''")}'`,
-              )
-              .join(', ')
-            sqlBlocks.push(
-              `INSERT INTO ${quotedTable} (${cols}) VALUES (${vals});`,
-            )
-          }
-        }
-      }
-
-      let content = ''
-      if (format === 'json') {
-        content = JSON.stringify(collected, null, 2)
-      } else if (format === 'csv' || format === 'tsv') {
-        const sep = format === 'csv' ? ',' : '\t'
-        const parts: string[] = []
-        for (const [tableName, tableRows] of Object.entries(collected)) {
-          if (tableRows.length === 0) continue
-          const cols = Object.keys(tableRows[0])
-          parts.push(`# Table: ${tableName}`)
-          parts.push(cols.join(sep))
-          for (const row of tableRows) {
-            parts.push(
-              cols
-                .map((c) =>
-                  format === 'csv'
-                    ? JSON.stringify(row[c] ?? '')
-                    : String(row[c] ?? ''),
-                )
-                .join(sep),
-            )
-          }
-        }
-        content = parts.join('\n')
-      } else {
-        content = sqlBlocks.join('\n')
-      }
-
-      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
+      const blob = await transferService.exportBlob({
+        connectionId: activeConnId,
+        database: activeDatabase || undefined,
+        tables: selectedTables,
+        format,
+        includeSchema,
+      })
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -287,14 +252,14 @@ export function ImportExportPage() {
 
       pushToast({
         title: `Ekspor ${format.toUpperCase()} selesai`,
-        description: `${selectedTables.length} tabel diekspor dari database aktif.`,
+        description: `${selectedTables.length} tabel diekspor melalui server.`,
         variant: 'success',
       })
     } catch (error) {
       pushToast({
         title: 'Gagal mengekspor data',
         description:
-          error instanceof ApiClientError
+          error instanceof Error
             ? error.message
             : 'Periksa koneksi aktif.',
         variant: 'error',
@@ -304,55 +269,221 @@ export function ImportExportPage() {
     }
   }
 
+  const effectiveImportTable = useMemo(
+    () =>
+      importTargetTable ||
+      tables.find((t) => t.type === 'table')?.name ||
+      '',
+    [importTargetTable, tables],
+  )
+
+  useEffect(() => {
+    if (!activeConnId || !effectiveImportTable || mode !== 'import') return
+    let cancelled = false
+    explorerService
+      .getTableMetadata(
+        activeConnId,
+        effectiveImportTable,
+        activeDatabase || undefined,
+      )
+      .then((meta) => {
+        if (!cancelled) {
+          setTargetTableColumns(meta.columns.map((c) => c.name))
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTargetTableColumns([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId, effectiveImportTable, activeDatabase, mode])
+
+  const loadPreviewFromServer = async (params: {
+    name: string
+    sizeLabel: string
+    format: ImportFormat
+    rawText?: string
+    contentBase64?: string
+    sheetName?: string
+  }) => {
+    setParsingPreview(true)
+    try {
+      const preview = await transferService.importPreview({
+        format: params.format,
+        tableName: effectiveImportTable || undefined,
+        sheetName: params.sheetName,
+        content: params.rawText,
+        contentBase64: params.contentBase64,
+      })
+      const emptyTabular =
+        params.format !== 'sql' && preview.rowCount === 0
+      setSelectedFile({
+        name: params.name,
+        sizeLabel: params.sizeLabel,
+        format: params.format,
+        valid: !emptyTabular,
+        rawText: params.rawText,
+        contentBase64: params.contentBase64,
+        rowCount: preview.rowCount,
+        previewRows: preview.previewRows,
+        sheets: preview.sheets,
+        activeSheet: preview.activeSheet,
+        parseError: emptyTabular
+          ? 'File atau worksheet tidak berisi baris data yang valid.'
+          : undefined,
+      })
+    } catch (error) {
+      setSelectedFile({
+        name: params.name,
+        sizeLabel: params.sizeLabel,
+        format: params.format,
+        valid: false,
+        rawText: params.rawText,
+        contentBase64: params.contentBase64,
+        rowCount: 0,
+        previewRows: [],
+        sheets: [],
+        activeSheet: '',
+        parseError:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Gagal mem-parsing file di server.',
+      })
+    } finally {
+      setParsingPreview(false)
+    }
+  }
+
   const handleFilePicked = (file: File | undefined) => {
     if (!file) return
-    const valid = /\.(sql|csv|json|tsv)$/i.test(file.name)
-    const reader = new FileReader()
-    reader.onload = () => {
+    const detectedFormat = detectImportFormat(file.name)
+    const sizeLabel = `${Math.max(1, Math.round(file.size / 1024))} KB`
+
+    if (!detectedFormat) {
       setSelectedFile({
         name: file.name,
-        sizeLabel: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-        valid,
-        rawText: typeof reader.result === 'string' ? reader.result : '',
+        sizeLabel,
+        format: null,
+        valid: false,
+        rowCount: 0,
+        previewRows: [],
+        sheets: [],
+        activeSheet: '',
+        parseError:
+          'Ekstensi file tidak didukung. Gunakan .sql, .xlsx, .xls, .csv, .tsv, atau .json.',
+      })
+      return
+    }
+
+    if (detectedFormat === 'xlsx') {
+      const reader = new FileReader()
+      reader.onload = () => {
+        if (!(reader.result instanceof ArrayBuffer)) return
+        const contentBase64 = arrayBufferToBase64(reader.result)
+        void loadPreviewFromServer({
+          name: file.name,
+          sizeLabel,
+          format: 'xlsx',
+          contentBase64,
+        })
+      }
+      reader.readAsArrayBuffer(file)
+      return
+    }
+
+    const reader = new FileReader()
+    reader.onload = () => {
+      const rawText = typeof reader.result === 'string' ? reader.result : ''
+      void loadPreviewFromServer({
+        name: file.name,
+        sizeLabel,
+        format: detectedFormat,
+        rawText,
       })
     }
     reader.readAsText(file)
   }
 
-  const handleRunSqlImport = async () => {
-    if (!activeConnId || !selectedFile?.valid) return
-    if (!selectedFile.name.toLowerCase().endsWith('.sql')) {
+  const handleSheetChange = (sheetName: string) => {
+    if (!selectedFile || selectedFile.format !== 'xlsx') return
+    void loadPreviewFromServer({
+      name: selectedFile.name,
+      sizeLabel: selectedFile.sizeLabel,
+      format: 'xlsx',
+      contentBase64: selectedFile.contentBase64,
+      sheetName,
+    })
+  }
+
+  const handleRunServerImport = async () => {
+    if (!activeConnId || !selectedFile?.valid || !selectedFile.format) return
+    const importFmt = selectedFile.format
+
+    if (importFmt !== 'sql' && !effectiveImportTable) {
       pushToast({
-        title: 'Import langsung saat ini baru mendukung file .sql',
+        title: 'Pilih tabel tujuan untuk import tabular',
         variant: 'error',
       })
       return
     }
+
     setImporting(true)
+    setImportProgress('Memproses import di server (batch hingga 10.000 baris)...')
     try {
-      await queryService.execute(activeConnId, {
-        query: selectedFile.rawText,
+      const result = await transferService.importServer({
+        connectionId: activeConnId,
         database: activeDatabase || undefined,
+        format: importFmt,
+        tableName: importFmt === 'sql' ? undefined : effectiveImportTable,
+        sheetName:
+          importFmt === 'xlsx' && selectedFile.activeSheet
+            ? selectedFile.activeSheet
+            : undefined,
+        content: selectedFile.rawText,
+        contentBase64: selectedFile.contentBase64,
       })
+
       pushToast({
-        title: 'Import SQL selesai',
-        description: `${selectedFile.name} berhasil dijalankan ke database aktif.`,
+        title: 'Import data selesai',
+        description: `${selectedFile.name} (${result.importedRows} baris) berhasil diimpor via server.`,
         variant: 'success',
       })
       setSelectedFile(null)
     } catch (error) {
       pushToast({
-        title: 'Gagal menjalankan import SQL',
+        title: 'Gagal menjalankan import data',
         description:
           error instanceof ApiClientError
             ? error.message
-            : 'Periksa sintaks SQL pada file.',
+            : 'Periksa format file atau sintaks SQL.',
         variant: 'error',
       })
     } finally {
       setImporting(false)
+      setImportProgress(null)
     }
   }
+
+  const tableOptions: SelectOption<string>[] = useMemo(
+    () =>
+      tables
+        .filter((t) => t.type === 'table')
+        .map((t) => ({
+          value: t.name,
+          label: t.name,
+        })),
+    [tables],
+  )
+
+  const sheetOptions: SelectOption<string>[] = useMemo(
+    () =>
+      (selectedFile?.sheets ?? []).map((sheet) => ({
+        value: sheet,
+        label: sheet,
+      })),
+    [selectedFile?.sheets],
+  )
 
   return (
     <AppShell title="Import & Export">
@@ -362,8 +493,8 @@ export function ImportExportPage() {
             Import & Export Data
           </h2>
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Ekspor tabel asli ke SQL/CSV/JSON/TSV dan jalankan import skrip
-            `.sql` ke koneksi aktif.
+            Ekspor & impor seluruh format (`.sql`, `.xlsx`, `.csv`, `.tsv`,
+            `.json`, `.xml`) langsung melalui API server.
           </p>
         </div>
 
@@ -382,8 +513,8 @@ export function ImportExportPage() {
             Belum ada koneksi database yang terhubung
           </p>
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Hubungkan database SQLite di halaman Connections sebelum melakukan
-            ekspor atau impor.
+            Hubungkan minimal satu database di halaman Connections sebelum
+            melakukan ekspor atau impor.
           </p>
           <Link
             to={ROUTES.CONNECTIONS}
@@ -423,9 +554,31 @@ export function ImportExportPage() {
             </div>
 
             <div>
-              <p className="mb-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                Pilih Tabel ({selectedTables.length} dipilih)
-              </p>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                  Pilih Tabel ({selectedTables.length} dipilih)
+                </p>
+                {tables.length > 0 ? (
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedTables(tables.map((t) => t.name))
+                      }
+                      className="text-neutral-600 underline hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                    >
+                      Pilih Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTables([])}
+                      className="text-neutral-600 underline hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                    >
+                      Kosongkan
+                    </button>
+                  </div>
+                ) : null}
+              </div>
               {tables.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-neutral-200 p-4 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
                   Belum ada tabel pada database ini.
@@ -465,7 +618,8 @@ export function ImportExportPage() {
                 Ringkasan Export
               </h3>
               <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                Data diambil langsung dari database aktif saat tombol ditekan.
+                Seluruh format diproses & di-generate oleh server langsung dari
+                database aktif.
               </p>
             </div>
 
@@ -482,21 +636,52 @@ export function ImportExportPage() {
         </section>
       ) : (
         <section className="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#121212]">
-          <div className="mb-4 max-w-xs">
+          <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <CustomSelect
               label="Koneksi Tujuan"
               value={activeConnId}
-              onChange={setManualConnId}
+              onChange={(val) => {
+                setManualConnId(val)
+                setManualDatabase('')
+              }}
               options={connOptions}
             />
+            {databases.length > 1 ? (
+              <CustomSelect
+                label="Database Target"
+                value={activeDatabase}
+                onChange={setManualDatabase}
+                options={dbOptions}
+                placeholder="Pilih database"
+              />
+            ) : null}
+            {tableOptions.length > 0 ? (
+              <CustomSelect
+                label="Tabel Tujuan (CSV / TSV / JSON / Excel)"
+                value={importTargetTable || tableOptions[0]?.value || ''}
+                onChange={setImportTargetTable}
+                options={tableOptions}
+              />
+            ) : null}
+            {sheetOptions.length > 1 && selectedFile ? (
+              <CustomSelect
+                label="Worksheet Excel"
+                value={selectedFile.activeSheet}
+                onChange={handleSheetChange}
+                options={sheetOptions}
+              />
+            ) : null}
           </div>
 
           <input
             ref={fileInputRef}
             type="file"
-            accept=".sql,.csv,.json,.tsv"
+            accept=".sql,.csv,.json,.tsv,.xlsx,.xls"
             className="hidden"
-            onChange={(e) => handleFilePicked(e.target.files?.[0])}
+            onChange={(e) => {
+              handleFilePicked(e.target.files?.[0])
+              e.target.value = ''
+            }}
           />
 
           <div
@@ -519,37 +704,113 @@ export function ImportExportPage() {
           >
             <FileSpreadsheet className="mx-auto h-8 w-8 text-neutral-500 dark:text-neutral-400" />
             <p className="mt-3 text-sm font-medium text-neutral-950 dark:text-white">
-              Tarik & lepas file `.sql` di sini, atau klik untuk memilih
+              {parsingPreview
+                ? 'Mem-parsing file di server...'
+                : 'Tarik & lepas file `.sql`, `.xlsx`, `.xls`, `.csv`, `.tsv`, atau `.json` di sini'}
             </p>
             <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              Eksekusi langsung mendukung file `.sql` ke database aktif.
+              File dipratinjau & divalidasi kolomnya di server sebelum dikirim
+              dalam batch hingga 10.000 baris.
             </p>
           </div>
 
           {selectedFile ? (
-            <div className="mt-4 flex flex-col justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50 p-4 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#171717]">
-              <div className="flex items-center gap-3">
-                <CheckCircle2 className="h-5 w-5 text-neutral-900 dark:text-white" />
-                <div>
-                  <p className="text-xs font-semibold text-neutral-950 dark:text-white">
-                    {selectedFile.name} ({selectedFile.sizeLabel})
-                  </p>
-                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                    {selectedFile.valid
-                      ? 'File siap dijalankan'
-                      : 'Ekstensi file tidak didukung'}
-                  </p>
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-col justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50 p-4 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#171717]">
+                <div className="flex items-center gap-3">
+                  {selectedFile.valid ? (
+                    <CheckCircle2 className="h-5 w-5 text-neutral-900 dark:text-white" />
+                  ) : (
+                    <AlertTriangle className="h-5 w-5 text-red-500" />
+                  )}
+                  <div>
+                    <p className="text-xs font-semibold text-neutral-950 dark:text-white">
+                      {selectedFile.name} ({selectedFile.sizeLabel})
+                    </p>
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      {selectedFile.parseError
+                        ? selectedFile.parseError
+                        : selectedFile.format !== 'sql' &&
+                            selectedFile.rowCount > 0
+                          ? `${selectedFile.rowCount} baris siap diimpor via server`
+                          : selectedFile.valid
+                            ? `Skrip SQL (${selectedFile.rowCount} baris) siap dijalankan`
+                            : 'Ekstensi file tidak didukung'}
+                    </p>
+                  </div>
                 </div>
+
+                <button
+                  type="button"
+                  disabled={!selectedFile.valid || importing || parsingPreview}
+                  onClick={() => void handleRunServerImport()}
+                  className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-40 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+                >
+                  {importing
+                    ? (importProgress ?? 'Mengimpor...')
+                    : 'Jalankan Import'}
+                </button>
               </div>
 
-              <button
-                type="button"
-                disabled={!selectedFile.valid || importing}
-                onClick={() => void handleRunSqlImport()}
-                className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-40 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-              >
-                {importing ? 'Mengimpor...' : 'Jalankan Import SQL'}
-              </button>
+              {selectedFile.previewRows.length > 0 ? (
+                (() => {
+                  const fileCols = Object.keys(selectedFile.previewRows[0])
+                  const matchedCols =
+                    targetTableColumns.length > 0
+                      ? fileCols.filter((c) => targetTableColumns.includes(c))
+                      : fileCols
+                  const unmatchedCols =
+                    targetTableColumns.length > 0
+                      ? fileCols.filter((c) => !targetTableColumns.includes(c))
+                      : []
+                  return (
+                    <div className="space-y-2 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-neutral-950 dark:text-white">
+                          Preview & Validasi Kolom Server (5 baris pertama)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300">
+                            {matchedCols.length} kolom cocok
+                          </span>
+                          {unmatchedCols.length > 0 ? (
+                            <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+                              Diabaikan: {unmatchedCols.join(', ')}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[11px]">
+                          <thead className="border-b border-neutral-200 font-mono text-neutral-500 dark:border-neutral-800">
+                            <tr>
+                              {fileCols.map((c) => (
+                                <th key={c} className="px-2.5 py-1.5">
+                                  {c}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                            {selectedFile.previewRows.map((r, rIdx) => (
+                              <tr key={rIdx}>
+                                {fileCols.map((c) => (
+                                  <td
+                                    key={c}
+                                    className="max-w-[160px] truncate px-2.5 py-1.5 font-mono text-neutral-700 dark:text-neutral-300"
+                                  >
+                                    {String(r[c] ?? '')}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )
+                })()
+              ) : null}
             </div>
           ) : null}
         </section>

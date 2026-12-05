@@ -20,6 +20,14 @@ const deleteUserSchema = z.object({
   database: z.string().trim().optional(),
 })
 
+const updatePrivilegesSchema = z.object({
+  connectionId: z.string().trim().min(1),
+  username: z.string().trim().min(1).max(64),
+  host: z.string().trim().optional(),
+  database: z.string().trim().optional(),
+  role: z.enum(['read', 'readWrite', 'admin']),
+})
+
 export function registerDbUserRoutes(
   app: FastifyInstance,
   getConfig: () => RuntimeConfig,
@@ -118,4 +126,38 @@ export function registerDbUserRoutes(
       })
     }
   })
+
+  app.patch(
+    '/api/v1/db-users/privileges',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const parsed = updatePrivilegesSchema.safeParse(request.body)
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message:
+            parsed.error.issues[0]?.message ?? 'Input hak akses tidak valid.',
+        })
+      }
+
+      const config = getConfig()
+      try {
+        await dbUserService.updatePrivileges(config, parsed.data)
+        return {
+          success: true,
+          data: { updated: true },
+        }
+      } catch (error) {
+        return reply.status(400).send({
+          success: false,
+          code: 'DB_USER_PRIVILEGES_FAILED',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Gagal memperbarui hak akses user.',
+        })
+      }
+    },
+  )
 }

@@ -31,6 +31,14 @@ export interface ConnectionProfile {
   filePath?: string
   ssl: boolean
   hasPassword?: boolean
+  hasCustomSsl?: boolean
+  sslRejectUnauthorized?: boolean
+  sshEnabled?: boolean
+  sshHost?: string
+  sshPort?: number
+  sshUsername?: string
+  sshAuthMethod?: 'password' | 'privateKey'
+  hasSshSecret?: boolean
   status: ConnectionStatus
   latencyMs: number
   lastTestedAt: string
@@ -59,6 +67,14 @@ function mapDtoToProfile(dto: ConnectionProfileDto): ConnectionProfile {
     filePath: dto.filePath,
     ssl: dto.ssl,
     hasPassword: dto.hasPassword,
+    hasCustomSsl: dto.hasCustomSsl,
+    sslRejectUnauthorized: dto.sslRejectUnauthorized,
+    sshEnabled: dto.sshEnabled,
+    sshHost: dto.sshHost,
+    sshPort: dto.sshPort,
+    sshUsername: dto.sshUsername,
+    sshAuthMethod: dto.sshAuthMethod,
+    hasSshSecret: dto.hasSshSecret,
     status: dto.status === 'connected' ? 'connected' : 'disconnected',
     latencyMs: dto.lastLatencyMs ?? 0,
     lastTestedAt: dto.lastTestedAt ?? 'Belum diuji',

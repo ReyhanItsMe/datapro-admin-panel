@@ -36,6 +36,14 @@ export interface DeleteDbUserInput {
   database?: string
 }
 
+export interface UpdateDbUserPrivilegesInput {
+  connectionId: string
+  username: string
+  host?: string
+  database?: string
+  role: 'read' | 'readWrite' | 'admin'
+}
+
 function escapeSqlLiteral(val: string): string {
   return `'${val.replace(/'/g, "''")}'`
 }
@@ -362,6 +370,112 @@ export class DbUserService {
       'info',
       'db-users',
       `User "${username}" dihapus dari ${profile.name}.`,
+    )
+  }
+
+  async updatePrivileges(
+    config: RuntimeConfig,
+    input: UpdateDbUserPrivilegesInput,
+  ): Promise<void> {
+    const profile = connectionService.getRecord(config, input.connectionId)
+    if (!profile) throw new Error('Profil koneksi tidak ditemukan.')
+    const adapter = connectionService.getAdapter(profile.engine)
+    if (!adapter || !adapter.isConnected(profile.id)) {
+      throw new Error('Koneksi belum terhubung.')
+    }
+
+    const username = assertSafeIdentifier(input.username, 'Username')
+    const targetDb = input.database?.trim() || profile.database
+
+    if (profile.engine === 'sqlite') {
+      throw new Error('SQLite tidak mendukung pengelolaan hak akses user.')
+    }
+
+    if (profile.engine === 'mysql' || profile.engine === 'mariadb') {
+      const host = (input.host?.trim() || '%').replace(/'/g, '')
+      const dbTarget =
+        targetDb && /^[a-zA-Z0-9_-]+$/.test(targetDb)
+          ? `\`${targetDb}\`.*`
+          : '*.*'
+      try {
+        await adapter.executeQuery(
+          profile.id,
+          `REVOKE ALL PRIVILEGES, GRANT OPTION FROM ${escapeSqlLiteral(username)}@${escapeSqlLiteral(host)};`,
+        )
+      } catch {
+        // Ignore if user has no prior global grant
+      }
+      const priv =
+        input.role === 'admin'
+          ? 'ALL PRIVILEGES'
+          : input.role === 'read'
+            ? 'SELECT'
+            : 'SELECT, INSERT, UPDATE, DELETE'
+      await adapter.executeQuery(
+        profile.id,
+        `GRANT ${priv} ON ${dbTarget} TO ${escapeSqlLiteral(username)}@${escapeSqlLiteral(host)};`,
+      )
+      try {
+        await adapter.executeQuery(profile.id, 'FLUSH PRIVILEGES;')
+      } catch {
+        // Ignore if privilege insufficient
+      }
+    } else if (profile.engine === 'postgresql') {
+      const quotedUser = `"${username.replaceAll('"', '""')}"`
+      const superPart = input.role === 'admin' ? 'SUPERUSER' : 'NOSUPERUSER'
+      await adapter.executeQuery(
+        profile.id,
+        `ALTER ROLE ${quotedUser} WITH ${superPart};`,
+      )
+      if (targetDb && /^[a-zA-Z0-9_-]+$/.test(targetDb)) {
+        const quotedDb = `"${targetDb.replaceAll('"', '""')}"`
+        await adapter.executeQuery(
+          profile.id,
+          `REVOKE ALL ON DATABASE ${quotedDb} FROM ${quotedUser};`,
+        )
+        const priv = input.role === 'read' ? 'CONNECT' : 'ALL PRIVILEGES'
+        await adapter.executeQuery(
+          profile.id,
+          `GRANT ${priv} ON DATABASE ${quotedDb} TO ${quotedUser};`,
+        )
+      }
+    } else if (profile.engine === 'mongodb') {
+      const mongoRole =
+        input.role === 'admin'
+          ? 'dbOwner'
+          : input.role === 'read'
+            ? 'read'
+            : 'readWrite'
+      await adapter.executeQuery(
+        profile.id,
+        JSON.stringify({
+          command: {
+            updateUser: username,
+            roles: [{ role: mongoRole, db: targetDb || 'admin' }],
+          },
+        }),
+        { database: targetDb || 'admin' },
+      )
+    } else if (profile.engine === 'redis') {
+      const perms =
+        input.role === 'admin'
+          ? ['+@all', '~*']
+          : input.role === 'read'
+            ? ['reset', 'on', '+@read', '-@dangerous', '~*']
+            : ['reset', 'on', '+@read', '+@write', '-@dangerous', '~*']
+      await adapter.executeQuery(
+        profile.id,
+        JSON.stringify({
+          command: 'ACL',
+          args: ['SETUSER', username, ...perms],
+        }),
+      )
+    }
+
+    monitoringService.recordLog(
+      'info',
+      'db-users',
+      `Hak akses "${username}" diubah menjadi ${input.role} pada ${profile.name}.`,
     )
   }
 }

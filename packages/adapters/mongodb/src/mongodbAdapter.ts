@@ -188,6 +188,16 @@ export function buildMongoUri(config: ConnectionConfig): {
 
   if (config.ssl) {
     options.tls = true
+    if (config.sslOptions?.rejectUnauthorized === false) {
+      options.tlsAllowInvalidCertificates = true
+    }
+    if (config.sslOptions?.ca) {
+      options.ca = config.sslOptions.ca
+    }
+    if (config.sslOptions?.cert && config.sslOptions?.key) {
+      options.cert = config.sslOptions.cert
+      options.key = config.sslOptions.key
+    }
   }
 
   if (

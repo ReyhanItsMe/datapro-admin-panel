@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { RuntimeConfig } from '../config/authConfig.js'
+import { resolveConfigPath, type RuntimeConfig } from '../config/authConfig.js'
 import { monitoringService } from './monitoringService.js'
 import { resolveStorageDir } from './settingsService.js'
 
@@ -12,7 +12,10 @@ export interface PluginManifestRecord {
   permissions: string[]
   compatible: boolean
   enabled: boolean
-  source: 'builtin' | 'custom'
+  source: 'builtin' | 'official' | 'community' | 'custom'
+  pluginDir?: string
+  widget?: string
+  tracksDir?: string
 }
 
 export interface RegisterPluginInput {
@@ -75,25 +78,112 @@ export class PluginService {
     return path.join(resolveStorageDir(config), 'plugins.json')
   }
 
+  private parseManifestFile(
+    manifestPath: string,
+    folder: 'official' | 'community',
+    pluginDir: string,
+  ): PluginManifestRecord | null {
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(manifestPath, 'utf8'),
+      ) as Partial<PluginManifestRecord>
+      if (!parsed.id || !parsed.name || !parsed.version) return null
+      return {
+        id: String(parsed.id),
+        name: String(parsed.name),
+        version: String(parsed.version),
+        description: String(parsed.description ?? ''),
+        permissions: Array.isArray(parsed.permissions)
+          ? parsed.permissions.map(String)
+          : [],
+        compatible: parsed.compatible !== false,
+        enabled: parsed.enabled !== false,
+        source: folder,
+        pluginDir,
+        ...(typeof parsed.widget === 'string' ? { widget: parsed.widget } : {}),
+        ...(typeof parsed.tracksDir === 'string'
+          ? { tracksDir: parsed.tracksDir }
+          : {}),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private scanDiskPlugins(): PluginManifestRecord[] {
+    const rootDir = path.dirname(resolveConfigPath())
+    const results: PluginManifestRecord[] = []
+    const seenIds = new Set<string>()
+
+    for (const folder of ['official', 'community'] as const) {
+      const dir = path.join(rootDir, 'plugins', folder)
+      if (!fs.existsSync(dir)) continue
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true })
+        entries.sort((a, b) => a.name.localeCompare(b.name))
+
+        // 1. Scan 1-folder-per-plugin: plugins/<folder>/<plugin-name>/(plugin.json | manifest.json)
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue
+          const subDir = path.join(dir, entry.name)
+          const manifestFile = ['plugin.json', 'manifest.json']
+            .map((candidate) => path.join(subDir, candidate))
+            .find((candidatePath) => fs.existsSync(candidatePath))
+          if (!manifestFile) continue
+
+          const record = this.parseManifestFile(
+            manifestFile,
+            folder,
+            `plugins/${folder}/${entry.name}`,
+          )
+          if (record && !seenIds.has(record.id)) {
+            seenIds.add(record.id)
+            results.push(record)
+          }
+        }
+
+        // 2. Fallback for any legacy standalone *.json manifest
+        for (const entry of entries) {
+          if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) {
+            continue
+          }
+          const record = this.parseManifestFile(
+            path.join(dir, entry.name),
+            folder,
+            `plugins/${folder}`,
+          )
+          if (record && !seenIds.has(record.id)) {
+            seenIds.add(record.id)
+            results.push(record)
+          }
+        }
+      } catch {
+        // Ignore directory read error
+      }
+    }
+    return results
+  }
+
   private readState(config: RuntimeConfig): PluginManifestRecord[] {
     const filePath = this.getPluginsFile(config)
+    const diskPlugins = this.scanDiskPlugins()
+    const baseList: PluginManifestRecord[] = [
+      ...DEFAULT_BUILTIN_PLUGINS.map((p) => ({ ...p })),
+      ...diskPlugins,
+    ]
     if (!fs.existsSync(filePath)) {
-      return DEFAULT_BUILTIN_PLUGINS.map((p) => ({ ...p }))
+      return baseList
     }
     try {
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown
       if (!Array.isArray(raw)) {
-        return DEFAULT_BUILTIN_PLUGINS.map((p) => ({ ...p }))
+        return baseList
       }
       const stored = raw as PluginManifestRecord[]
-      const merged: PluginManifestRecord[] = DEFAULT_BUILTIN_PLUGINS.map(
-        (builtin) => {
-          const saved = stored.find((s) => s.id === builtin.id)
-          return saved
-            ? { ...builtin, enabled: Boolean(saved.enabled) }
-            : { ...builtin }
-        },
-      )
+      const merged: PluginManifestRecord[] = baseList.map((base) => {
+        const saved = stored.find((s) => s.id === base.id)
+        return saved ? { ...base, enabled: Boolean(saved.enabled) } : { ...base }
+      })
       for (const item of stored) {
         if (!merged.some((m) => m.id === item.id)) {
           merged.push({ ...item, source: 'custom' })
@@ -101,7 +191,7 @@ export class PluginService {
       }
       return merged
     } catch {
-      return DEFAULT_BUILTIN_PLUGINS.map((p) => ({ ...p }))
+      return baseList
     }
   }
 

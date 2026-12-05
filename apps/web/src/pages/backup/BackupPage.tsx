@@ -28,6 +28,7 @@ import { ApiClientError } from '../../services/apiClient'
 import { backupService, explorerService } from '../../services/dataproService'
 import { useToastStore } from '../../stores/toastStore'
 import type {
+  BackupCapabilitiesDto,
   BackupScheduleDto,
   BackupScheduleInterval,
   BackupSnapshotDto,
@@ -37,6 +38,19 @@ import type {
 const SCOPE_OPTIONS: SelectOption<'Full Database' | 'Selected Tables'>[] = [
   { value: 'Full Database', label: 'Full Database' },
   { value: 'Selected Tables', label: 'Selected Tables' },
+]
+
+const MODE_OPTIONS: SelectOption<'logical' | 'native'>[] = [
+  {
+    value: 'logical',
+    label: 'Logical Snapshot (SQL / JSON)',
+    description: 'Portabel di semua engine',
+  },
+  {
+    value: 'native',
+    label: 'Engine-Native CLI Dump',
+    description: 'mysqldump / pg_dump / mongodump',
+  },
 ]
 
 const INTERVAL_OPTIONS: SelectOption<BackupScheduleInterval>[] = [
@@ -85,6 +99,12 @@ export function BackupPage() {
   const [scope, setScope] = useState<'Full Database' | 'Selected Tables'>(
     'Full Database',
   )
+  const [backupMode, setBackupMode] = useState<'logical' | 'native'>('logical')
+  const [capabilities, setCapabilities] = useState<BackupCapabilitiesDto>({
+    mysqldump: false,
+    pg_dump: false,
+    mongodump: false,
+  })
   const [tables, setTables] = useState<DatabaseTableEntryDto[]>([])
   const [selectedTables, setSelectedTables] = useState<string[]>([])
 
@@ -123,11 +143,16 @@ export function BackupPage() {
   useEffect(() => {
     void loadConnections()
     let cancelled = false
-    Promise.all([backupService.list(), backupService.listSchedules()])
-      .then(([list, schList]) => {
+    Promise.all([
+      backupService.list(),
+      backupService.listSchedules(),
+      backupService.capabilities(),
+    ])
+      .then(([list, schList, caps]) => {
         if (!cancelled) {
           setBackups(list)
           setSchedules(schList)
+          setCapabilities(caps)
         }
       })
       .catch(() => {})
@@ -209,6 +234,7 @@ export function BackupPage() {
         database: activeDatabase || undefined,
         scope,
         tables: scope === 'Selected Tables' ? selectedTables : undefined,
+        mode: backupMode,
       })
       setBackups((prev) => [created, ...prev])
       pushToast({
@@ -429,6 +455,25 @@ export function BackupPage() {
                   onChange={setScope}
                   options={SCOPE_OPTIONS}
                 />
+                <CustomSelect
+                  label="Mode Dump"
+                  value={backupMode}
+                  onChange={setBackupMode}
+                  options={MODE_OPTIONS}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                <span>CLI Native Host:</span>
+                <span className="rounded border border-neutral-200 px-1.5 py-0.5 font-mono dark:border-neutral-800">
+                  mysqldump: {capabilities.mysqldump ? 'tersedia' : 'tidak ada'}
+                </span>
+                <span className="rounded border border-neutral-200 px-1.5 py-0.5 font-mono dark:border-neutral-800">
+                  pg_dump: {capabilities.pg_dump ? 'tersedia' : 'tidak ada'}
+                </span>
+                <span className="rounded border border-neutral-200 px-1.5 py-0.5 font-mono dark:border-neutral-800">
+                  mongodump: {capabilities.mongodump ? 'tersedia' : 'tidak ada'}
+                </span>
               </div>
 
               {scope === 'Selected Tables' ? (

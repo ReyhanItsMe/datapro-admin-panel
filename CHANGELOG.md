@@ -5,6 +5,73 @@ All notable changes to **DataPro Admin Panel** are documented in this file.
 The format follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH` (`x.*.*`, `*.x.*`, `*.*.x`).  
 Per project policy, **every update** (`x.*.*`, `*.x.*`, or `*.*.x`) must update this changelog and the relevant files in `docs/`.
 
+## [0.21.1] - 2026-12-06
+
+### Fixed
+- **MP3 Streaming 404 pada Nama File Berkoma/Petik & Drag Floating Player (`pluginMusicService.ts`, `FloatingMusicPlayer.tsx`)**:
+  - Memperbaiki bug sanitasi nama file yang mengubah tanda koma (`,`), petik tunggal (`'`), dan karakter legal lain menjadi `_` sehingga permintaan `GET /api/v1/plugins/music-player/tracks/:filename` mengembalikan `404`.
+  - Menggunakan `@dnd-kit/core` (`DndContext` + `useDraggable`) untuk menggeser popup window maupun ikon launcher mengambang secara mulus di desktop & mobile, serta memigrasikan playback ke `howler` (`html5: true`) dan pembacaan metadata/cover art ID3 ke `music-metadata`.
+
+### Changed
+- **Arsitektur Folder Plugin (`1 Folder = 1 Plugin`) (`pluginService.ts`, `plugins/official/`, `PluginsPage.tsx`, `docs/plugins/PLUGINS.md`)**:
+  - Menata ulang struktur plugin disk agar setiap plugin memiliki foldernya sendiri (`plugins/official/<plugin-id>/plugin.json`, contoh: `plugins/official/erd-pro-exporter/plugin.json` dan `plugins/official/music-player/plugin.json` beserta `README.md` & `tracks/`).
+  - Pemindai `pluginService.ts` sekarang membaca subfolder plugin (`plugin.json` / `manifest.json`) serta mengekspos field `pluginDir` di API & kartu **Plugins** (dengan fallback kompatibilitas untuk manifest `.json` tunggal).
+
+### Added
+- **Official Plugin: Floating MP3 Music Player (`plugins/official/music-player/`, `pluginMusicService.ts`, `FloatingMusicPlayer.tsx`, `musicPlayerStore.ts`)**:
+  - Menambahkan plugin resmi pemutar MP3 lokal dengan ikon mengambang di seluruh halaman, window popup *draggable* yang dapat ditutup tanpa menjeda lagu, kontrol Play/Pause, Next/Prev, Shuffle, Repeat, Volume, Seek bar, Playlist & Upload `.mp3`, streaming HTTP `206 Partial Content` (`Range`), serta pemulihan otomatis posisi detik & status pemutaran setelah halaman di-refresh.
+- **Server-Side Excel `.xlsx` Import, Preview & Export (`routes/importExport.ts`, `ImportExportPage.tsx`)**:
+  - Memindahkan pemrosesan `.xlsx` multi-sheet dan pratinjau `.xlsx`/`.xls` (`POST /api/v1/import/preview`) sepenuhnya ke server Fastify sehingga seluruh format (`.sql`, `.xlsx`, `.csv`, `.tsv`, `.json`, `.xml`) diproses di backend.
+
+## [0.21.0] - 2026-12-06
+
+### Fixed
+- **Responsive Mobile Toolbar Layout (`StructurePage.tsx`, `QueryEditorPage.tsx`, `ExplorerPage.tsx`, `DataBrowserPage.tsx`, `UsersPage.tsx`, `ConnectionsPage.tsx`)**:
+  - Memperbaiki bentrok/tumpang-tindih antara dropdown `CustomSelect` dan tombol aksi di layar mobile dengan mengganti `flex-wrap` + `flex-1 min-w-0` yang menyempit menjadi tata letak vertikal terstruktur (`flex-col lg:flex-row`) di viewport sempit.
+
+### Added
+- **Query Execution Timeout & Cancellation (`queryCancellationService.ts`, `connections.ts`, `QueryEditorPage.tsx`)**:
+  - Menambahkan parameter `timeoutMs` & `queryId` pada `POST /api/v1/connections/:id/query` serta endpoint `POST /api/v1/connections/:id/query/cancel` (`KILL QUERY` / `pg_cancel_backend` / abort lokal).
+  - Menambahkan pemilih Timeout (`10d`, `30d`, `60d`, `Tanpa Batas`) dan tombol **Batal** saat eksekusi kueri berlangsung.
+- **Server-Side Import/Export (`importExport.ts`, `ImportExportPage.tsx`)**:
+  - Menambahkan endpoint `POST /api/v1/export` (SQL/CSV/TSV/JSON/XML) dan `POST /api/v1/import` (hingga 10.000 baris) pada server Fastify.
+- **WebSocket Live Monitoring (`monitoringWs.ts`, `MonitoringPage.tsx`, `vite.config.ts`)**:
+  - Menambahkan kanal WebSocket terautentikasi `GET /ws/monitoring` menggunakan `@fastify/websocket`, dengan fallback otomatis ke SSE `EventSource`.
+- **Playwright E2E, Integration Tests, Dokumentasi & Packaging (`playwright.config.ts`, `tests/`, `docs/`, `scripts/start-prod.sh`, `Dockerfile`, `docker-compose.yml`)**:
+  - Melengkapi seluruh dokumentasi di `docs/` (`api`, `adapters`, `security`, `plugins`, `roadmap`), skrip produksi, konfigurasi Docker, serta tes E2E & integrasi.
+
+## [0.20.0] - 2026-12-04
+
+### Added
+- **Excel `.xlsx` Export & Tabular Import Preview + Column Validation (`ImportExportPage.tsx`)**:
+  - Ekspor real `.xlsx` multi-sheet via paket `xlsx` (menggantikan XML `.xls` lama) serta dukungan impor `.xlsx`, `.xls`, `.csv`, `.tsv`, `.json`, dan `.sql`.
+  - Menambahkan pratinjau 5 baris pertama, validasi kecocokan kolom terhadap tabel tujuan secara live, dan eksekusi batch terukur (100 baris/batch).
+- **Dialek `sql-formatter` & Dynamic Plugin Loader (`QueryEditorPage.tsx`, `pluginService.ts`, `PluginsPage.tsx`)**:
+  - Menggunakan `sql-formatter` dengan dialek engine aktif (`mysql`, `mariadb`, `postgresql`, `sqlite`) untuk merapikan kueri SQL.
+  - Menambahkan pemindaian manifest plugin disk di `plugins/official/*.json` (`plugins/official/erd-pro-exporter.json`) dan `plugins/community/*.json`, serta tombol **Impor JSON** di `PluginsPage.tsx`.
+- **SSH Tunnel (`ssh2`) & Custom SSL Certificate (`ConnectionsPage.tsx`, `sshTunnelService.ts`, `connectionService.ts`, adapters)**:
+  - Menambahkan `sshTunnelService.ts` untuk meneruskan port lokal TCP melalui bastion SSH (`password` atau `privateKey` PEM terenkripsi).
+  - Menambahkan dukungan `ca`, `cert`, `key`, dan `rejectUnauthorized` di seluruh adapter jaringan (`mysql`, `mariadb`, `postgresql`, `mongodb`, `redis`) beserta UI konfigurasi lanjutan di `ConnectionsPage.tsx`.
+
+## [0.19.0] - 2026-12-04
+
+### Added
+- **Create Table & Foreign Key Management UI (`StructurePage.tsx`)**:
+  - Menambahkan modal **Buat Tabel Baru** (`CREATE TABLE`) dengan editor kolom dinamis (`Primary Key`, `Auto Increment` sesuai dialek SQLite/MySQL/PostgreSQL, dan tipe data).
+  - Menambahkan manajemen **Add / Drop Foreign Key** (`ALTER TABLE ADD/DROP CONSTRAINT`) di tab **Relasi / FK** untuk MySQL/MariaDB dan PostgreSQL.
+- **Stored Procedures, Functions & Triggers Inspector (`ExplorerPage.tsx` & `schemaExtrasService.ts`)**:
+  - Menambahkan endpoint `GET /api/v1/connections/:id/routines` dan tab **Procedures & Triggers** di `ExplorerPage.tsx` untuk memeriksa definisi `PROCEDURE`, `FUNCTION`, dan `TRIGGER` (MySQL/MariaDB, PostgreSQL, SQLite triggers).
+- **Create & Drop Database UI (`ExplorerPage.tsx` & `schemaExtrasService.ts`)**:
+  - Menambahkan endpoint `POST /api/v1/connections/:id/databases` dan `DELETE /api/v1/connections/:id/databases/:dbName` (dengan proteksi database sistem) beserta modal **Buat DB** dan konfirmasi **Hapus DB** di `ExplorerPage.tsx`.
+
+## [0.18.0] - 2026-12-04
+
+### Added
+- **3 Fitur Lanjutan Batch 2 (Lengkap)**:
+  1. **User & Privileges Engine-Native (`UsersPage.tsx` & `dbUserService.ts`)**: Menambahkan endpoint `PATCH /api/v1/db-users/privileges` dan modal **Hak Akses** untuk memperbarui `GRANT/REVOKE` (MySQL/MariaDB), `ALTER ROLE/GRANT` (PostgreSQL), `updateUser` (MongoDB), dan `ACL SETUSER` (Redis).
+  2. **Bulk Export XML/Excel + CSV/JSON Import + Engine-Native Backup (`ImportExportPage.tsx`, `BackupPage.tsx`, `backupService.ts`)**: Menambahkan format ekspor **XML (`.xml`)** & **Excel Multi-Sheet Workbook (`.xls`)**, tombol Pilih Semua/Kosongkan tabel, impor langsung **`.csv`/`.tsv`/`.json`** ke tabel tujuan, serta endpoint `GET /api/v1/backup/capabilities` & mode dump native (`mysqldump`/`pg_dump`/`mongodump`).
+  3. **Diagram ERD & Visual Query Builder (`StructurePage.tsx` & `QueryEditorPage.tsx`)**: Menambahkan tab **Diagram ERD** (kartu tabel + garis relasi FK SVG otomatis) di `StructurePage` dan panel **Visual Query Builder** (tabel, filter WHERE, ORDER BY, LIMIT, pemilihan kolom) di `QueryEditorPage`.
+
 ## [0.17.0] - 2026-12-04
 
 ### Added

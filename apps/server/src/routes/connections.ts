@@ -4,7 +4,9 @@ import type { RuntimeConfig } from '../config/authConfig.js'
 import { createAuthPreHandler } from '../hooks/authGuard.js'
 import { collationService } from '../services/collationService.js'
 import { connectionService } from '../services/connectionService.js'
+import { queryCancellationService } from '../services/queryCancellationService.js'
 import { queryHistoryService } from '../services/queryHistoryService.js'
+import { schemaExtrasService } from '../services/schemaExtrasService.js'
 
 const engineEnum = z.enum([
   'postgresql',
@@ -28,6 +30,17 @@ const createConnectionSchema = z.object({
   password: z.string().optional(),
   filePath: z.string().trim().optional(),
   ssl: z.boolean().optional().default(false),
+  sslCa: z.string().optional(),
+  sslCert: z.string().optional(),
+  sslKey: z.string().optional(),
+  sslRejectUnauthorized: z.boolean().optional(),
+  sshEnabled: z.boolean().optional().default(false),
+  sshHost: z.string().trim().optional(),
+  sshPort: z.coerce.number().int().min(1).max(65535).optional(),
+  sshUsername: z.string().trim().optional(),
+  sshAuthMethod: z.enum(['password', 'privateKey']).optional(),
+  sshPassword: z.string().optional(),
+  sshPrivateKey: z.string().optional(),
 })
 
 const updateConnectionSchema = createConnectionSchema.partial()
@@ -36,6 +49,12 @@ const queryBodySchema = z.object({
   query: z.string().trim().min(1, 'Query SQL wajib diisi'),
   database: z.string().trim().optional(),
   limit: z.number().int().min(1).max(5000).optional(),
+  timeoutMs: z.number().int().min(1000).max(300_000).optional(),
+  queryId: z.string().trim().max(120).optional(),
+})
+
+const cancelQuerySchema = z.object({
+  queryId: z.string().trim().min(1),
 })
 
 export function registerConnectionRoutes(
@@ -332,18 +351,23 @@ export function registerConnectionRoutes(
       }
 
       const config = getConfig()
+      const queryId =
+        parsed.data.queryId ??
+        `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
       try {
         const { record, adapter } = connectionService.getConnectedAdapter(
           config,
           request.params.id,
         )
-        const result = await adapter.executeQuery(
+        const result = await queryCancellationService.runWithTimeoutAndCancel(
+          queryId,
           request.params.id,
-          parsed.data.query,
-          {
-            database: parsed.data.database,
-            limit: parsed.data.limit,
-          },
+          parsed.data.timeoutMs,
+          () =>
+            adapter.executeQuery(request.params.id, parsed.data.query, {
+              database: parsed.data.database,
+              limit: parsed.data.limit,
+            }),
         )
         queryHistoryService.record(config, {
           connectionId: record.id,
@@ -387,6 +411,31 @@ export function registerConnectionRoutes(
               ? error.message
               : 'Gagal mengeksekusi query.',
         })
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/connections/:id/query/cancel',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const parsed = cancelQuerySchema.safeParse(request.body)
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message: 'queryId wajib diisi.',
+        })
+      }
+      const config = getConfig()
+      const res = await queryCancellationService.cancel(
+        config,
+        request.params.id,
+        parsed.data.queryId,
+      )
+      return {
+        success: true,
+        data: res,
       }
     },
   )
@@ -450,6 +499,105 @@ export function registerConnectionRoutes(
             error instanceof Error
               ? error.message
               : 'Gagal memperbarui kolasi server.',
+        })
+      }
+    },
+  )
+
+  app.get<{ Params: { id: string }; Querystring: { database?: string } }>(
+    '/api/v1/connections/:id/routines',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const config = getConfig()
+      try {
+        const result = await schemaExtrasService.listRoutinesAndTriggers(
+          config,
+          request.params.id,
+          request.query.database,
+        )
+        return {
+          success: true,
+          data: result,
+        }
+      } catch (error) {
+        return reply.status(400).send({
+          success: false,
+          code: 'ROUTINES_ERROR',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Gagal membaca daftar procedure & trigger.',
+        })
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/connections/:id/databases',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const bodySchema = z.object({
+        name: z.string().trim().min(1).max(64),
+        charset: z.string().trim().optional(),
+        collation: z.string().trim().optional(),
+      })
+      const parsed = bodySchema.safeParse(request.body)
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message:
+            parsed.error.issues[0]?.message ?? 'Nama database wajib diisi.',
+        })
+      }
+
+      const config = getConfig()
+      try {
+        const created = await schemaExtrasService.createDatabase(
+          config,
+          request.params.id,
+          parsed.data,
+        )
+        return reply.status(201).send({
+          success: true,
+          data: created,
+        })
+      } catch (error) {
+        return reply.status(400).send({
+          success: false,
+          code: 'CREATE_DATABASE_ERROR',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Gagal membuat database baru.',
+        })
+      }
+    },
+  )
+
+  app.delete<{ Params: { id: string; dbName: string } }>(
+    '/api/v1/connections/:id/databases/:dbName',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const config = getConfig()
+      try {
+        await schemaExtrasService.dropDatabase(
+          config,
+          request.params.id,
+          request.params.dbName,
+        )
+        return {
+          success: true,
+          data: { deleted: true },
+        }
+      } catch (error) {
+        return reply.status(400).send({
+          success: false,
+          code: 'DROP_DATABASE_ERROR',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Gagal menghapus database.',
         })
       }
     },

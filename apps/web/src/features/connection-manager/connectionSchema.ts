@@ -30,6 +30,17 @@ export const connectionFormSchema = z
     password: z.string().optional(),
     filePath: z.string().trim().optional(),
     ssl: z.boolean(),
+    sslCa: z.string().optional(),
+    sslCert: z.string().optional(),
+    sslKey: z.string().optional(),
+    sslRejectUnauthorized: z.boolean().optional(),
+    sshEnabled: z.boolean().optional(),
+    sshHost: z.string().trim().optional(),
+    sshPort: z.string().trim().optional(),
+    sshUsername: z.string().trim().optional(),
+    sshAuthMethod: z.enum(['password', 'privateKey']).optional(),
+    sshPassword: z.string().optional(),
+    sshPrivateKey: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.engine === 'sqlite') {

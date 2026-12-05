@@ -72,6 +72,14 @@ export interface ConnectionProfileDto {
   filePath?: string
   ssl: boolean
   hasPassword?: boolean
+  hasCustomSsl?: boolean
+  sslRejectUnauthorized?: boolean
+  sshEnabled?: boolean
+  sshHost?: string
+  sshPort?: number
+  sshUsername?: string
+  sshAuthMethod?: 'password' | 'privateKey'
+  hasSshSecret?: boolean
   status: 'connected' | 'disconnected' | 'error'
   lastLatencyMs?: number
   lastTestedAt?: string
@@ -88,6 +96,17 @@ export interface CreateConnectionDto {
   password?: string
   filePath?: string
   ssl?: boolean
+  sslCa?: string
+  sslCert?: string
+  sslKey?: string
+  sslRejectUnauthorized?: boolean
+  sshEnabled?: boolean
+  sshHost?: string
+  sshPort?: number
+  sshUsername?: string
+  sshAuthMethod?: 'password' | 'privateKey'
+  sshPassword?: string
+  sshPrivateKey?: string
 }
 
 export interface FsBrowseEntryDto {
@@ -198,6 +217,7 @@ export interface QueryExecuteRequestDto {
   database?: string
   limit?: number
   timeoutMs?: number
+  queryId?: string
 }
 
 export interface QueryExecuteResultDto {
@@ -222,10 +242,42 @@ export interface QueryHistoryDto {
 
 export interface ExportRequestDto {
   connectionId: string
-  database: string
+  database?: string
   tables: string[]
-  format: 'sql' | 'csv' | 'json' | 'tsv'
-  includeSchema: boolean
+  format: 'sql' | 'csv' | 'json' | 'tsv' | 'xml' | 'xlsx'
+  includeSchema?: boolean
+}
+
+export interface ServerImportPreviewRequestDto {
+  format: 'sql' | 'csv' | 'tsv' | 'json' | 'xlsx'
+  tableName?: string
+  sheetName?: string
+  content?: string
+  contentBase64?: string
+}
+
+export interface ServerImportPreviewResultDto {
+  format: 'sql' | 'csv' | 'tsv' | 'json' | 'xlsx'
+  rowCount: number
+  columns: string[]
+  previewRows: Array<Record<string, unknown>>
+  sheets: string[]
+  activeSheet: string
+}
+
+export interface ServerImportRequestDto {
+  connectionId: string
+  database?: string
+  format: 'sql' | 'csv' | 'tsv' | 'json' | 'xlsx'
+  tableName?: string
+  sheetName?: string
+  content?: string
+  contentBase64?: string
+}
+
+export interface ServerImportResultDto {
+  importedRows: number
+  durationMs: number
 }
 
 export interface BackupSnapshotDto {
@@ -372,6 +424,35 @@ export interface BackupScheduleDto {
   createdAt: string
 }
 
+export interface BackupCapabilitiesDto {
+  mysqldump: boolean
+  pg_dump: boolean
+  mongodump: boolean
+}
+
+export interface RoutineEntryDto {
+  name: string
+  type: 'PROCEDURE' | 'FUNCTION'
+  returnType: string
+  definition: string
+}
+
+export interface TriggerEntryDto {
+  name: string
+  table: string
+  timing: string
+  event: string
+  statement: string
+}
+
+export interface RoutinesAndTriggersDto {
+  engine: DatabaseEngineId
+  database: string
+  supported: boolean
+  routines: RoutineEntryDto[]
+  triggers: TriggerEntryDto[]
+}
+
 export interface DatabaseEngineUserDto {
   username: string
   host: string
@@ -397,7 +478,28 @@ export interface PluginManifestDto {
   permissions: string[]
   compatible: boolean
   enabled: boolean
-  source: 'builtin' | 'custom'
+  source: 'builtin' | 'official' | 'community' | 'custom'
+  pluginDir?: string
+  widget?: string
+  tracksDir?: string
+}
+
+export interface MusicTrackDto {
+  id: string
+  filename: string
+  title: string
+  artist?: string
+  album?: string
+  durationSeconds?: number
+  coverUrl?: string
+  sizeBytes: number
+  updatedAt: string
+  streamUrl: string
+}
+
+export interface MusicTrackListDto {
+  tracksDir: string
+  tracks: MusicTrackDto[]
 }
 
 export interface AppSettingsDto {

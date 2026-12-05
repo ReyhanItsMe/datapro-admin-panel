@@ -13,6 +13,8 @@ dist-ssr
 *.local
 .tmp
 *.tsbuildinfo
+*.mp3
+*.mp4
 
 # Runtime storage & local secret config (never commit runtime data or credentials)
 datapro.config.json
