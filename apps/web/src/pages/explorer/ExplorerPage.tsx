@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import {
   createColumnHelper,
@@ -14,7 +14,9 @@ import {
   KeyRound,
   Link2,
   ListTree,
+  RefreshCw,
   Search,
+  Server,
   Table2,
   TableProperties,
   Terminal,
@@ -24,34 +26,23 @@ import {
   type SelectOption,
 } from '../../components/forms/CustomSelect'
 import { CustomTabs } from '../../components/navigation/CustomTabs'
-import {
-  MOCK_TABLE_SCHEMAS,
-  type ColumnMeta,
-  type IndexMeta,
-} from '../../features/database-explorer/mockMetadata'
-import {
-  INITIAL_MONGO_DOCUMENTS,
-  INITIAL_REDIS_KEYS,
-  MOCK_MONGO_COLLECTIONS,
-} from '../../features/document-viewer/mockNoSqlData'
+import { useConnectionStore } from '../../features/connection-manager/connectionStore'
 import { AppShell } from '../../layouts/AppShell'
 import { ROUTES } from '../../router/routes'
-import {
-  useSidebarStore,
-  type ActiveEngineKind,
-} from '../../stores/sidebarStore'
+import { ApiClientError } from '../../services/apiClient'
+import { explorerService } from '../../services/dataproService'
+import { useSidebarStore } from '../../stores/sidebarStore'
+import type { ActiveEngineKind } from '../../stores/sidebarStore'
 import { useToastStore } from '../../stores/toastStore'
+import type {
+  ColumnMetaDto,
+  DatabaseTableEntryDto,
+  IndexMetaDto,
+  TableMetadataDto,
+} from '../../types/api'
+import { quoteSqlId } from '../../utils/sqlIdentifier'
 
 type ExplorerTab = 'columns' | 'indexes' | 'foreignKeys' | 'ddl'
-
-const TABLE_SELECT_OPTIONS: SelectOption<string>[] = MOCK_TABLE_SCHEMAS.map(
-  (item) => ({
-    value: item.id,
-    label: `${item.database}.${item.tableName}`,
-    description: `${item.connection} · ${item.rowCount.toLocaleString('id-ID')} rows`,
-    icon: Table2,
-  }),
-)
 
 const ENGINE_EXPLORER_TABS = [
   { id: 'sql' as const, label: 'SQL Schema', icon: Table2 },
@@ -67,7 +58,7 @@ const TAB_ITEMS = [
 ] as const
 
 const colFeatures = tableFeatures({})
-const colHelper = createColumnHelper<typeof colFeatures, ColumnMeta>()
+const colHelper = createColumnHelper<typeof colFeatures, ColumnMetaDto>()
 const columnTableDefs = colHelper.columns([
   colHelper.accessor('name', {
     header: 'KOLOM',
@@ -118,7 +109,7 @@ const columnTableDefs = colHelper.columns([
 ])
 
 const idxFeatures = tableFeatures({})
-const idxHelper = createColumnHelper<typeof idxFeatures, IndexMeta>()
+const idxHelper = createColumnHelper<typeof idxFeatures, IndexMetaDto>()
 const indexTableDefs = idxHelper.columns([
   idxHelper.accessor('name', {
     header: 'NAMA INDEX',
@@ -131,7 +122,9 @@ const indexTableDefs = idxHelper.columns([
   idxHelper.accessor('columns', {
     header: 'KOLOM',
     cell: (info) => (
-      <span className="font-mono text-xs">{info.getValue()}</span>
+      <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+        ({info.getValue()})
+      </span>
     ),
   }),
   idxHelper.accessor('type', {
@@ -139,435 +132,580 @@ const indexTableDefs = idxHelper.columns([
   }),
   idxHelper.accessor('unique', {
     header: 'UNIQUE',
-    cell: (info) => (
-      <span className="rounded border border-neutral-200 px-2 py-0.5 text-[10px] font-medium dark:border-neutral-800">
-        {info.getValue() ? 'Ya' : 'Tidak'}
-      </span>
-    ),
+    cell: (info) => (info.getValue() ? 'Ya' : 'Tidak'),
   }),
 ])
 
+function buildDdlFromMetadata(meta: TableMetadataDto, engine?: string): string {
+  const lines = meta.columns.map((col) => {
+    const parts = [`  ${quoteSqlId(col.name, engine)} ${col.dataType}`]
+    if (!col.nullable) parts.push('NOT NULL')
+    if (col.key === 'PK') parts.push('PRIMARY KEY')
+    if (col.defaultValue && col.defaultValue !== 'NULL') {
+      parts.push(`DEFAULT ${col.defaultValue}`)
+    }
+    return parts.join(' ')
+  })
+  return `CREATE TABLE ${quoteSqlId(meta.tableName, engine)} (\n${lines.join(',\n')}\n);`
+}
+
 export function ExplorerPage() {
   const pushToast = useToastStore((state) => state.pushToast)
+  const connections = useConnectionStore((state) => state.connections)
+  const loadConnections = useConnectionStore((state) => state.loadConnections)
   const selectedEngineKind = useSidebarStore(
     (state) => state.selectedEngineKind,
   )
-  const selectedNodeId = useSidebarStore((state) => state.selectedNodeId)
-  const selectedNodeLabel = useSidebarStore((state) => state.selectedNodeLabel)
-  const selectDatabaseNode = useSidebarStore(
-    (state) => state.selectDatabaseNode,
+  const selectedConnectionId = useSidebarStore(
+    (state) => state.selectedConnectionId,
   )
-  const [selectedTableId, setSelectedTableId] = useState<string>('users')
-  const [activeTab, setActiveTab] = useState<ExplorerTab>('columns')
-  const [columnSearch, setColumnSearch] = useState('')
+  const selectedDatabaseName = useSidebarStore(
+    (state) => state.selectedDatabaseName,
+  )
+  const selectedTableName = useSidebarStore((state) => state.selectedTableName)
+  const databasesByConnection = useSidebarStore(
+    (state) => state.databasesByConnection,
+  )
+  const setDatabaseTables = useSidebarStore((state) => state.setDatabaseTables)
 
-  const activeSchema = useMemo(
+  const [engineOverride, setEngineOverride] = useState<ActiveEngineKind | null>(
+    null,
+  )
+  const activeEngineMode = engineOverride ?? selectedEngineKind
+
+  const connectedConnections = useMemo(
     () =>
-      MOCK_TABLE_SCHEMAS.find((item) => item.id === selectedTableId) ??
-      MOCK_TABLE_SCHEMAS[0],
-    [selectedTableId],
+      connections.filter((c) => {
+        if (c.status !== 'connected') return false
+        if (activeEngineMode === 'mongodb') return c.engine === 'mongodb'
+        if (activeEngineMode === 'redis') return c.engine === 'redis'
+        return c.engine !== 'mongodb' && c.engine !== 'redis'
+      }),
+    [connections, activeEngineMode],
+  )
+
+  const [manualConnId, setManualConnId] = useState<string>('')
+  const activeConnId = useMemo(() => {
+    if (
+      manualConnId &&
+      connectedConnections.some((c) => c.id === manualConnId)
+    ) {
+      return manualConnId
+    }
+    if (
+      selectedConnectionId &&
+      connectedConnections.some((c) => c.id === selectedConnectionId)
+    ) {
+      return selectedConnectionId
+    }
+    return connectedConnections[0]?.id ?? ''
+  }, [manualConnId, selectedConnectionId, connectedConnections])
+
+  const [databasesState, setDatabasesState] = useState<string[]>([])
+  const databases = useMemo(() => {
+    if (!activeConnId) return []
+    const cached = databasesByConnection[activeConnId]
+    return cached && cached.length > 0 ? cached : databasesState
+  }, [activeConnId, databasesByConnection, databasesState])
+
+  const [manualDatabase, setManualDatabase] = useState<string>('')
+  const activeDatabase = useMemo(() => {
+    if (manualDatabase && databases.includes(manualDatabase)) {
+      return manualDatabase
+    }
+    if (selectedDatabaseName && databases.includes(selectedDatabaseName)) {
+      return selectedDatabaseName
+    }
+    return databases[0] ?? ''
+  }, [manualDatabase, selectedDatabaseName, databases])
+
+  const [tablesState, setTablesState] = useState<DatabaseTableEntryDto[]>([])
+  const tables = useMemo(
+    () => (activeConnId ? tablesState : []),
+    [activeConnId, tablesState],
+  )
+  const [manualTableName, setManualTableName] = useState<string>('')
+  const activeTableName = useMemo(() => {
+    if (manualTableName && tables.some((t) => t.name === manualTableName)) {
+      return manualTableName
+    }
+    if (selectedTableName && tables.some((t) => t.name === selectedTableName)) {
+      return selectedTableName
+    }
+    return tables[0]?.name ?? ''
+  }, [manualTableName, selectedTableName, tables])
+
+  const [metadataState, setMetadataState] = useState<TableMetadataDto | null>(
+    null,
+  )
+  const metadata =
+    activeConnId && activeTableName ? metadataState : null
+  const [loadingMeta, setLoadingMeta] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<ExplorerTab>('columns')
+  const [columnFilter, setColumnFilter] = useState('')
+
+  useEffect(() => {
+    void loadConnections()
+  }, [loadConnections])
+
+  useEffect(() => {
+    if (!activeConnId) return
+    let cancelled = false
+    explorerService
+      .getDatabases(activeConnId)
+      .then((dbs) => {
+        if (!cancelled) setDatabasesState(dbs)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId])
+
+  useEffect(() => {
+    if (!activeConnId) return
+    let cancelled = false
+    explorerService
+      .getTables(activeConnId, activeDatabase || undefined)
+      .then((fetchedTables) => {
+        if (cancelled) return
+        setTablesState(fetchedTables)
+        if (activeDatabase) {
+          setDatabaseTables(activeConnId, activeDatabase, fetchedTables)
+        }
+        setErrorMsg(null)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setErrorMsg(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Gagal memuat daftar tabel dari backend.',
+        )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId, activeDatabase, setDatabaseTables])
+
+  const refreshMetadata = async (connId: string, tableName: string) => {
+    if (!connId || !tableName) {
+      setMetadataState(null)
+      return
+    }
+    setLoadingMeta(true)
+    setErrorMsg(null)
+    try {
+      const meta = await explorerService.getTableMetadata(
+        connId,
+        tableName,
+        activeDatabase || undefined,
+      )
+      setMetadataState(meta)
+    } catch (error) {
+      setMetadataState(null)
+      setErrorMsg(
+        error instanceof ApiClientError
+          ? error.message
+          : 'Gagal memuat metadata tabel.',
+      )
+    } finally {
+      setLoadingMeta(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!activeConnId || !activeTableName) return
+    let cancelled = false
+    explorerService
+      .getTableMetadata(
+        activeConnId,
+        activeTableName,
+        activeDatabase || undefined,
+      )
+      .then((meta) => {
+        if (!cancelled) {
+          setMetadataState(meta)
+          setErrorMsg(null)
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setMetadataState(null)
+          setErrorMsg(
+            error instanceof ApiClientError
+              ? error.message
+              : 'Gagal memuat metadata tabel.',
+          )
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId, activeDatabase, activeTableName])
+
+  const connOptions: SelectOption<string>[] = useMemo(
+    () =>
+      connectedConnections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        description: `${c.engine.toUpperCase()} · ${c.database}`,
+        icon: Server,
+      })),
+    [connectedConnections],
+  )
+
+  const tableOptions: SelectOption<string>[] = useMemo(
+    () =>
+      tables.map((t) => ({
+        value: t.name,
+        label: t.name,
+        description: t.type,
+        icon: Table2,
+      })),
+    [tables],
   )
 
   const filteredColumns = useMemo(() => {
-    const q = columnSearch.trim().toLowerCase()
-    if (!q) return activeSchema.columns
-    return activeSchema.columns.filter(
-      (col) =>
-        col.name.toLowerCase().includes(q) ||
-        col.dataType.toLowerCase().includes(q),
+    if (!metadata) return []
+    const q = columnFilter.trim().toLowerCase()
+    if (!q) return metadata.columns
+    return metadata.columns.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.dataType.toLowerCase().includes(q),
     )
-  }, [activeSchema.columns, columnSearch])
+  }, [metadata, columnFilter])
 
-  const columnsTable = useTable({
+  const columnTable = useTable({
     features: colFeatures,
     columns: columnTableDefs,
     data: filteredColumns,
   })
 
-  const indexesTable = useTable({
+  const indexTable = useTable({
     features: idxFeatures,
     columns: indexTableDefs,
-    data: activeSchema.indexes,
+    data: metadata?.indexes ?? [],
   })
 
-  const ddlSnippet = useMemo(() => {
-    const lines = activeSchema.columns.map((col) => {
-      const nullablePart = col.nullable ? '' : ' NOT NULL'
-      const defaultPart =
-        col.defaultValue !== '-' ? ` DEFAULT ${col.defaultValue}` : ''
-      const pkPart = col.key === 'PK' ? ' PRIMARY KEY' : ''
-      return `  ${col.name} ${col.dataType}${nullablePart}${defaultPart}${pkPart}`
-    })
-    return `CREATE TABLE ${activeSchema.database}.${activeSchema.tableName} (\n${lines.join(',\n')}\n);`
-  }, [activeSchema])
-
-  const handleCopyDdl = async () => {
-    try {
-      await navigator.clipboard.writeText(ddlSnippet)
-      pushToast({
-        title: 'SQL DDL disalin ke clipboard',
-        variant: 'success',
-      })
-    } catch {
-      pushToast({
-        title: 'Gagal menyalin DDL',
-        variant: 'error',
-      })
-    }
-  }
-
-  const handleEngineSwitch = (nextEngine: ActiveEngineKind) => {
-    selectDatabaseNode(selectedNodeId, selectedNodeLabel, nextEngine)
-  }
+  const activeConnection = connectedConnections.find(
+    (c) => c.id === activeConnId,
+  )
+  const dbOptions: SelectOption<string>[] = useMemo(
+    () =>
+      databases.map((db) => ({
+        value: db,
+        label: db,
+        icon: Database,
+      })),
+    [databases],
+  )
+  const ddlText = metadata
+    ? buildDdlFromMetadata(metadata, activeConnection?.engine)
+    : ''
 
   return (
     <AppShell title="Database Explorer">
-      {/* Engine Switcher */}
-      <div className="flex flex-col justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#121212]">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
         <CustomTabs
           layoutId="explorer-engine-tabs"
           items={ENGINE_EXPLORER_TABS}
-          activeId={selectedEngineKind}
-          onChange={handleEngineSwitch}
+          activeId={activeEngineMode}
+          onChange={setEngineOverride}
         />
-        <span className="truncate font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-          Objek: {selectedNodeLabel}
+
+        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+          Inspeksi metadata langsung dari koneksi aktif
         </span>
-      </div>
+      </section>
 
-      {selectedEngineKind === 'mongodb' ? (
-        <section className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {MOCK_MONGO_COLLECTIONS.map((col) => {
-              const docCount = INITIAL_MONGO_DOCUMENTS.filter(
-                (d) => d.collectionId === col.id,
-              ).length
-              return (
-                <div
-                  key={col.id}
-                  className="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#121212]"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <FileJson className="h-4 w-4 text-neutral-700 dark:text-neutral-300" />
-                        <h3 className="font-mono text-sm font-semibold text-neutral-950 dark:text-white">
-                          {col.database}.{col.name}
-                        </h3>
-                      </div>
-                      <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                        {docCount} sample dokumen · Avg size: {col.avgObjSize}
-                      </p>
-                    </div>
-                    <Link
-                      to={ROUTES.DATA_BROWSER}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-                    >
-                      <TableProperties className="h-3.5 w-3.5" />
-                      Buka Dokumen
-                    </Link>
-                  </div>
-
-                  <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
-                    <p className="mb-2 text-[11px] font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
-                      Indexes
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {col.indexes.map((idx) => (
-                        <span
-                          key={idx}
-                          className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] text-neutral-700 dark:border-neutral-800 dark:bg-[#181818] dark:text-neutral-300"
-                        >
-                          {idx}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      ) : selectedEngineKind === 'redis' ? (
-        <section className="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#121212]">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-neutral-950 dark:text-white">
-                Redis Keyspace Metadata (db0)
-              </h3>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Local Redis Cache (127.0.0.1:6379) · {INITIAL_REDIS_KEYS.length}{' '}
-                key terdeteksi
-              </p>
-            </div>
-            <Link
-              to={ROUTES.DATA_BROWSER}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              Buka Redis Key Browser
-            </Link>
-          </div>
-
-          <div className="divide-y divide-neutral-200 rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
-            {INITIAL_REDIS_KEYS.map((entry) => (
-              <div
-                key={entry.key}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="rounded bg-neutral-950 px-2 py-0.5 font-mono text-[10px] font-semibold text-white dark:bg-white dark:text-neutral-950">
-                    {entry.type}
-                  </span>
-                  <span className="font-mono font-medium text-neutral-900 dark:text-white">
-                    {entry.key}
-                  </span>
-                </div>
-                <div className="flex items-center gap-4 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                  <span>{entry.sizeBytes} B</span>
-                  <span>
-                    {entry.ttlSeconds === -1
-                      ? 'Persistent'
-                      : `TTL ${entry.ttlSeconds}s`}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+      {connectedConnections.length === 0 ? (
+        <section className="rounded-xl border border-neutral-200 bg-white p-10 text-center dark:border-neutral-800 dark:bg-[#121212]">
+          <Database className="mx-auto h-8 w-8 text-neutral-400 dark:text-neutral-500" />
+          <p className="mt-3 text-sm font-medium text-neutral-950 dark:text-white">
+            Belum ada koneksi{' '}
+            {activeEngineMode === 'mongodb'
+              ? 'MongoDB'
+              : activeEngineMode === 'redis'
+                ? 'Redis'
+                : 'SQL'}{' '}
+            yang terhubung
+          </p>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            Buka halaman Connections untuk menambah dan menghubungkan database{' '}
+            {activeEngineMode === 'mongodb'
+              ? 'MongoDB'
+              : activeEngineMode === 'redis'
+                ? 'Redis'
+                : 'SQLite / MySQL / MariaDB / PostgreSQL'}
+            .
+          </p>
+          <Link
+            to={ROUTES.CONNECTIONS}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+          >
+            Buka Connections
+          </Link>
         </section>
       ) : (
         <>
-          {/* Top Bar */}
-      <div className="flex flex-col justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <CustomSelect
-            value={selectedTableId}
-            onChange={setSelectedTableId}
-            options={TABLE_SELECT_OPTIONS}
-            className="w-full sm:w-72"
-          />
-          <div className="text-xs text-neutral-500 dark:text-neutral-400">
-            <span className="font-medium text-neutral-800 dark:text-neutral-200">
-              {activeSchema.connection}
-            </span>{' '}
-            · {activeSchema.engine}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to={ROUTES.DATA_BROWSER}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-800"
-          >
-            <TableProperties className="h-3.5 w-3.5" />
-            Lihat Data
-          </Link>
-          <Link
-            to={ROUTES.QUERY_WORKSPACE}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            Query Tabel
-          </Link>
-        </div>
-      </div>
-
-      {/* Metadata Overview Strip */}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
-          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            Jumlah Kolom
-          </p>
-          <p className="mt-1.5 text-xl font-semibold text-neutral-950 dark:text-white">
-            {activeSchema.columns.length}
-          </p>
-        </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
-          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            Estimasi Baris
-          </p>
-          <p className="mt-1.5 text-xl font-semibold text-neutral-950 dark:text-white">
-            {activeSchema.rowCount.toLocaleString('id-ID')}
-          </p>
-        </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
-          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            Ukuran Tabel
-          </p>
-          <p className="mt-1.5 text-xl font-semibold text-neutral-950 dark:text-white">
-            {activeSchema.sizeLabel}
-          </p>
-        </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
-          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            Collation
-          </p>
-          <p className="mt-1.5 truncate font-mono text-sm font-semibold text-neutral-950 dark:text-white">
-            {activeSchema.collation}
-          </p>
-        </div>
-      </section>
-
-      {/* Tabs + Detail Panel */}
-      <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex flex-col justify-between gap-3 border-b border-neutral-200 p-4 sm:flex-row sm:items-center dark:border-neutral-800">
-          <CustomTabs
-            layoutId="explorer-detail-tabs"
-            items={TAB_ITEMS}
-            activeId={activeTab}
-            onChange={setActiveTab}
-          />
-
-          {activeTab === 'columns' ? (
-            <div className="relative sm:w-56">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-              <input
-                type="text"
-                value={columnSearch}
-                onChange={(e) => setColumnSearch(e.target.value)}
-                placeholder="Filter kolom..."
-                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-1.5 pr-3 pl-8 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
+          <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#121212]">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+              <CustomSelect
+                value={activeConnId}
+                onChange={(val) => {
+                  setManualConnId(val)
+                  setManualDatabase('')
+                  setManualTableName('')
+                }}
+                options={connOptions}
+                className="w-full min-w-[160px] sm:w-52"
               />
+              {databases.length > 1 ? (
+                <CustomSelect
+                  value={activeDatabase}
+                  onChange={(val) => {
+                    setManualDatabase(val)
+                    setManualTableName('')
+                  }}
+                  options={dbOptions}
+                  placeholder="Pilih database"
+                  className="w-full min-w-[150px] sm:w-44"
+                />
+              ) : null}
+              <CustomSelect
+                value={activeTableName}
+                onChange={setManualTableName}
+                options={tableOptions}
+                placeholder="Belum ada tabel"
+                className="w-full min-w-[160px] sm:w-52"
+              />
+              {metadata ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                  <span className="rounded-md border border-neutral-200 px-2 py-1 font-mono text-[11px] dark:border-neutral-800">
+                    {activeConnection?.engine.toUpperCase()}
+                  </span>
+                  <span>
+                    {metadata.rowCount.toLocaleString('id-ID')} rows ·{' '}
+                    {metadata.sizeLabel}
+                  </span>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </div>
 
-        {activeTab === 'columns' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                {columnsTable.getHeaderGroups().map((group) => (
-                  <tr
-                    key={group.id}
-                    className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
-                  >
-                    {group.headers.map((header) => (
-                      <th key={header.id} className="px-5 py-3">
-                        {header.isPlaceholder ? null : (
-                          <columnsTable.FlexRender header={header} />
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                ))}
-              </thead>
-              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                {columnsTable.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
-                  >
-                    {row.getAllCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        className="px-5 py-3.5 text-xs text-neutral-700 dark:text-neutral-300"
-                      >
-                        <columnsTable.FlexRender cell={cell} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-
-        {activeTab === 'indexes' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                {indexesTable.getHeaderGroups().map((group) => (
-                  <tr
-                    key={group.id}
-                    className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
-                  >
-                    {group.headers.map((header) => (
-                      <th key={header.id} className="px-5 py-3">
-                        {header.isPlaceholder ? null : (
-                          <indexesTable.FlexRender header={header} />
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                ))}
-              </thead>
-              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                {indexesTable.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
-                  >
-                    {row.getAllCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        className="px-5 py-3.5 text-xs text-neutral-700 dark:text-neutral-300"
-                      >
-                        <indexesTable.FlexRender cell={cell} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-
-        {activeTab === 'foreignKeys' ? (
-          <div className="p-5">
-            {activeSchema.foreignKeys.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-neutral-200 py-10 text-center dark:border-neutral-800">
-                <Database className="h-5 w-5 text-neutral-400" />
-                <p className="mt-2 text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                  Tabel ini tidak memiliki Foreign Key.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {activeSchema.foreignKeys.map((fk) => (
-                  <div
-                    key={fk.name}
-                    className="flex flex-col justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 p-4 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#171717]"
-                  >
-                    <div>
-                      <p className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
-                        {fk.name}
-                      </p>
-                      <p className="mt-1 font-mono text-xs text-neutral-500 dark:text-neutral-400">
-                        {activeSchema.tableName}.{fk.column} →{' '}
-                        {fk.referencesTable}.{fk.referencesColumn}
-                      </p>
-                    </div>
-                    <span className="w-fit rounded border border-neutral-200 bg-white px-2.5 py-1 font-mono text-[11px] dark:border-neutral-700 dark:bg-[#121212]">
-                      ON DELETE {fk.onDelete}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : null}
-
-        {activeTab === 'ddl' ? (
-          <div className="p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                Definisi DDL (Read-only preview)
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleCopyDdl}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                disabled={loadingMeta || !activeConnId || !activeTableName}
+                onClick={() =>
+                  void refreshMetadata(activeConnId, activeTableName)
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
               >
-                <Copy className="h-3.5 w-3.5" />
-                Salin DDL
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingMeta ? 'animate-spin' : ''}`}
+                />
+                Segarkan
               </button>
+              <Link
+                to={ROUTES.DATA_BROWSER}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                <TableProperties className="h-3.5 w-3.5" />
+                Data Browser
+              </Link>
+              <Link
+                to={ROUTES.QUERY_WORKSPACE}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+              >
+                <Terminal className="h-3.5 w-3.5" />
+                Query Tabel
+              </Link>
             </div>
-            <pre className="overflow-x-auto rounded-xl border border-neutral-200 bg-neutral-50 p-4 font-mono text-xs leading-relaxed text-neutral-900 dark:border-neutral-800 dark:bg-[#0d0d0d] dark:text-neutral-200">
-              {ddlSnippet}
-            </pre>
-          </div>
-        ) : null}
-      </section>
+          </section>
+
+          {errorMsg ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+              {errorMsg}
+            </div>
+          ) : tables.length === 0 ? (
+            <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-400">
+              Database ini belum memiliki tabel. Buat tabel via Query Workspace
+              atau pilih file SQLite lain.
+            </div>
+          ) : metadata ? (
+            <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
+              <div className="flex flex-col justify-between gap-3 border-b border-neutral-200 p-4 sm:flex-row sm:items-center dark:border-neutral-800">
+                <CustomTabs
+                  layoutId="explorer-tabs"
+                  items={TAB_ITEMS}
+                  activeId={activeTab}
+                  onChange={setActiveTab}
+                />
+
+                {activeTab === 'columns' ? (
+                  <div className="relative w-full sm:w-56">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+                    <input
+                      type="text"
+                      value={columnFilter}
+                      onChange={(e) => setColumnFilter(e.target.value)}
+                      placeholder="Filter kolom..."
+                      className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-1.5 pr-3 pl-8 text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+                    />
+                  </div>
+                ) : null}
+              </div>
+
+              {activeTab === 'columns' ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      {columnTable.getHeaderGroups().map((group) => (
+                        <tr
+                          key={group.id}
+                          className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
+                        >
+                          {group.headers.map((header) => (
+                            <th key={header.id} className="px-5 py-3">
+                              {header.isPlaceholder ? null : (
+                                <columnTable.FlexRender header={header} />
+                              )}
+                            </th>
+                          ))}
+                        </tr>
+                      ))}
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                      {columnTable.getRowModel().rows.map((row) => (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
+                        >
+                          {row.getAllCells().map((cell) => (
+                            <td
+                              key={cell.id}
+                              className="px-5 py-3.5 text-xs text-neutral-600 dark:text-neutral-300"
+                            >
+                              <columnTable.FlexRender cell={cell} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              {activeTab === 'indexes' ? (
+                metadata.indexes.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                    Tidak ada index tambahan pada tabel ini.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        {indexTable.getHeaderGroups().map((group) => (
+                          <tr
+                            key={group.id}
+                            className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
+                          >
+                            {group.headers.map((header) => (
+                              <th key={header.id} className="px-5 py-3">
+                                {header.isPlaceholder ? null : (
+                                  <indexTable.FlexRender header={header} />
+                                )}
+                              </th>
+                            ))}
+                          </tr>
+                        ))}
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                        {indexTable.getRowModel().rows.map((row) => (
+                          <tr
+                            key={row.id}
+                            className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
+                          >
+                            {row.getAllCells().map((cell) => (
+                              <td
+                                key={cell.id}
+                                className="px-5 py-3.5 text-xs text-neutral-600 dark:text-neutral-300"
+                              >
+                                <indexTable.FlexRender cell={cell} />
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : null}
+
+              {activeTab === 'foreignKeys' ? (
+                metadata.foreignKeys.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                    Tabel ini tidak memiliki Foreign Key.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                    {metadata.foreignKeys.map((fk) => (
+                      <div
+                        key={fk.name}
+                        className="flex flex-col justify-between gap-2 px-5 py-4 sm:flex-row sm:items-center"
+                      >
+                        <div>
+                          <p className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
+                            {fk.name}
+                          </p>
+                          <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                            Kolom <span className="font-mono">{fk.column}</span>{' '}
+                            →{' '}
+                            <span className="font-mono">
+                              {fk.referencesTable}.{fk.referencesColumn}
+                            </span>
+                          </p>
+                        </div>
+                        <span className="w-fit rounded border border-neutral-200 px-2.5 py-1 font-mono text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-300">
+                          ON DELETE {fk.onDelete}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : null}
+
+              {activeTab === 'ddl' ? (
+                <div className="p-5">
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                      DDL untuk {metadata.tableName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(ddlText)
+                        pushToast({
+                          title: 'DDL disalin ke clipboard',
+                          variant: 'info',
+                        })
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      Salin DDL
+                    </button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-xl border border-neutral-200 bg-neutral-50 p-4 font-mono text-xs leading-relaxed text-neutral-800 dark:border-neutral-800 dark:bg-[#171717] dark:text-neutral-200">
+                    {ddlText}
+                  </pre>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
         </>
       )}
     </AppShell>

@@ -15,6 +15,11 @@ import {
   CustomSelect,
   type SelectOption,
 } from '../../components/forms/CustomSelect'
+import {
+  CustomContextMenu,
+  type ContextMenuItem,
+} from '../../components/navigation/CustomContextMenu'
+import { useLongPressContext } from '../../hooks/useLongPressContext'
 import { useToastStore } from '../../stores/toastStore'
 import {
   INITIAL_MONGO_DOCUMENTS,
@@ -55,6 +60,15 @@ export function MongoDocumentViewer({
   const [deleteTarget, setDeleteTarget] = useState<MongoDocumentItem | null>(
     null,
   )
+  const [docContext, setDocContext] = useState<{
+    x: number
+    y: number
+    item: MongoDocumentItem
+  } | null>(null)
+  const { getItemProps: getDocContextProps } =
+    useLongPressContext<MongoDocumentItem>((coords, item) => {
+      setDocContext({ x: coords.x, y: coords.y, item })
+    })
 
   const activeCollection = useMemo(
     () =>
@@ -169,7 +183,7 @@ export function MongoDocumentViewer({
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
               placeholder='Filter JSON (misal: query_execute)...'
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-9 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-9 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
         </div>
@@ -233,7 +247,10 @@ export function MongoDocumentViewer({
               key={item._id}
               className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]"
             >
-              <div className="flex items-center justify-between border-b border-neutral-200 bg-neutral-50 px-4 py-2.5 dark:border-neutral-800 dark:bg-[#161616]">
+              <div
+                {...getDocContextProps(item)}
+                className="flex items-center justify-between border-b border-neutral-200 bg-neutral-50 px-4 py-2.5 dark:border-neutral-800 dark:bg-[#161616]"
+              >
                 <span className="font-mono text-[11px] font-semibold text-neutral-800 dark:text-neutral-200">
                   ObjectId(&quot;{item._id}&quot;)
                 </span>
@@ -298,7 +315,7 @@ export function MongoDocumentViewer({
                 if (jsonError) setJsonError('')
               }}
               spellCheck={false}
-              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#161616] dark:text-neutral-100 dark:focus:border-neutral-500"
+              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#161616] dark:text-neutral-100 dark:focus:border-white"
             />
             {jsonError ? (
               <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">
@@ -342,6 +359,40 @@ export function MongoDocumentViewer({
         title="Hapus Dokumen MongoDB"
         description={`Dokumen dengan _id "${deleteTarget?._id ?? ''}" akan dihapus dari koleksi ${activeCollection.name}.`}
         confirmLabel="Hapus Dokumen"
+      />
+
+      <CustomContextMenu
+        open={Boolean(docContext)}
+        x={docContext?.x ?? 0}
+        y={docContext?.y ?? 0}
+        title={docContext ? `ObjectId(${docContext.item._id.slice(0, 10)}…)` : undefined}
+        items={
+          docContext
+            ? ([
+                {
+                  id: 'mongo-edit',
+                  label: 'Edit Dokumen JSON',
+                  icon: Edit3,
+                  onSelect: () => openEditModal(docContext.item),
+                },
+                {
+                  id: 'mongo-copy',
+                  label: 'Salin JSON',
+                  icon: Copy,
+                  onSelect: () => void handleCopyJson(docContext.item.document),
+                },
+                {
+                  id: 'mongo-delete',
+                  label: 'Hapus Dokumen',
+                  icon: Trash2,
+                  danger: true,
+                  dividerBefore: true,
+                  onSelect: () => setDeleteTarget(docContext.item),
+                },
+              ] satisfies ContextMenuItem[])
+            : []
+        }
+        onClose={() => setDocContext(null)}
       />
     </div>
   )

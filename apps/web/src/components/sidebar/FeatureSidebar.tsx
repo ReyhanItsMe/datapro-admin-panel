@@ -23,9 +23,12 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { ROUTES, type AppRoutePath } from '../../router/routes'
+import { authService } from '../../services/dataproService'
 import { useAuthStore } from '../../stores/authStore'
 import { useSidebarStore } from '../../stores/sidebarStore'
+import { useSplitViewStore } from '../../stores/splitViewStore'
 import { selectResolvedTheme, useThemeStore } from '../../stores/themeStore'
+import { useToastStore } from '../../stores/toastStore'
 import { BrandLogo } from '../common/BrandLogo'
 
 interface FeatureMenuItem {
@@ -102,7 +105,6 @@ const ADMIN_FEATURES: FeatureMenuItem[] = [
 const SYSTEM_FEATURES: FeatureMenuItem[] = [
   { id: 'settings', label: 'Pengaturan', icon: Settings, to: ROUTES.SETTINGS },
   { id: 'about', label: 'Tentang DataPro', icon: Info, to: ROUTES.ABOUT },
-  { id: 'login', label: 'Halaman Login', icon: LogOut, to: ROUTES.LOGIN },
 ]
 
 interface FeatureSidebarContentProps {
@@ -122,6 +124,14 @@ function FeatureSidebarContent({
   })
   const user = useAuthStore((state) => state.user)
   const signOut = useAuthStore((state) => state.signOut)
+  const pushToast = useToastStore((state) => state.pushToast)
+  const splitMode = useSplitViewStore((state) => state.mode)
+  const activePane = useSplitViewStore((state) => state.activePane)
+  const setActivePane = useSplitViewStore((state) => state.setActivePane)
+  const secondaryRoute = useSplitViewStore((state) => state.secondaryRoute)
+  const setSecondaryRoute = useSplitViewStore(
+    (state) => state.setSecondaryRoute,
+  )
   const preference = useThemeStore((state) => state.preference)
   const resolvedTheme = useThemeStore(selectResolvedTheme)
   const cyclePreference = useThemeStore((state) => state.cyclePreference)
@@ -142,14 +152,37 @@ function FeatureSidebarContent({
         ? 'Mode Gelap'
         : 'Mode Terang'
 
-  const handleNavigate = () => {
+  const isSplit = isDesktop && splitMode !== 'single'
+
+  const handleNavigate = (
+    event?: React.MouseEvent,
+    targetRoute?: AppRoutePath,
+  ) => {
+    if (
+      isSplit &&
+      activePane === 2 &&
+      targetRoute &&
+      targetRoute !== ROUTES.LOGIN
+    ) {
+      event?.preventDefault()
+      setSecondaryRoute(targetRoute)
+    }
     if (!isDesktop) {
       onCloseMobile()
     }
   }
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await authService.logout()
+    } catch {
+      // Ignore network/session errors during local logout cleanup
+    }
     signOut()
+    pushToast({
+      title: 'Anda telah keluar dari sesi',
+      variant: 'info',
+    })
     if (!isDesktop) {
       onCloseMobile()
     }
@@ -164,15 +197,18 @@ function FeatureSidebarContent({
       <div className="space-y-1">
         {items.map((item) => {
           const Icon = item.icon
-          const isActive = pathname === item.to
+          const isPane1Active = pathname === item.to
+          const isPane2Active = isSplit && secondaryRoute === item.to
+          const isTargetActive =
+            isSplit && activePane === 2 ? isPane2Active : isPane1Active
 
           return (
             <Link
               key={item.id}
               to={item.to}
-              onClick={handleNavigate}
+              onClick={(e) => handleNavigate(e, item.to)}
               className={`flex items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition ${
-                isActive
+                isTargetActive
                   ? 'border-r-2 border-neutral-950 bg-neutral-100 text-neutral-950 dark:border-white dark:bg-[#1d1d1d] dark:text-white'
                   : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-[#1a1a1a] dark:hover:text-white'
               }`}
@@ -181,11 +217,23 @@ function FeatureSidebarContent({
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{item.label}</span>
               </span>
-              {item.badge ? (
-                <span className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] dark:border-neutral-800">
-                  {item.badge}
-                </span>
-              ) : null}
+              <span className="flex items-center gap-1">
+                {isSplit && isPane1Active ? (
+                  <span className="rounded bg-neutral-950 px-1 py-0.5 font-mono text-[9px] font-semibold text-white dark:bg-white dark:text-neutral-950">
+                    P1
+                  </span>
+                ) : null}
+                {isPane2Active ? (
+                  <span className="rounded border border-neutral-300 px-1 py-0.5 font-mono text-[9px] font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-200">
+                    P2
+                  </span>
+                ) : null}
+                {item.badge ? (
+                  <span className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] dark:border-neutral-800">
+                    {item.badge}
+                  </span>
+                ) : null}
+              </span>
             </Link>
           )
         })}
@@ -202,7 +250,7 @@ function FeatureSidebarContent({
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-neutral-200 px-4 dark:border-neutral-800">
         <Link
           to={ROUTES.HOME}
-          onClick={handleNavigate}
+          onClick={() => handleNavigate()}
           className="flex items-center"
         >
           <BrandLogo variant="horizontal" />
@@ -219,6 +267,31 @@ function FeatureSidebarContent({
           </button>
         ) : null}
       </div>
+
+      {/* Target Screen Indicator when Split Mode is active */}
+      {isSplit ? (
+        <div className="flex items-center justify-between border-b border-neutral-200 bg-neutral-50 px-3 py-2 dark:border-neutral-800 dark:bg-[#161616]">
+          <span className="text-[11px] font-medium text-neutral-600 dark:text-neutral-300">
+            Target Layar
+          </span>
+          <div className="inline-flex rounded-lg border border-neutral-200 bg-white p-0.5 dark:border-neutral-800 dark:bg-[#101010]">
+            {([1, 2] as const).map((paneNum) => (
+              <button
+                key={paneNum}
+                type="button"
+                onClick={() => setActivePane(paneNum)}
+                className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
+                  activePane === paneNum
+                    ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
+                    : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+                }`}
+              >
+                P{paneNum}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Feature Navigation */}
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
@@ -282,7 +355,9 @@ export function FeatureSidebar({
 }: FeatureSidebarProps) {
   const rightWidth = useSidebarStore((state) => state.rightWidth)
   const setRightWidth = useSidebarStore((state) => state.setRightWidth)
+  const pushToast = useToastStore((state) => state.pushToast)
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+  const hitLimitRef = useRef<'min' | 'max' | null>(null)
   const [resizing, setResizing] = useState(false)
 
   if (isDesktop) {
@@ -312,18 +387,40 @@ export function FeatureSidebar({
               e.preventDefault()
               e.currentTarget.setPointerCapture(e.pointerId)
               dragRef.current = { startX: e.clientX, startWidth: rightWidth }
+              hitLimitRef.current = null
               setResizing(true)
             }}
             onPointerMove={(e) => {
               if (!dragRef.current) return
-              setRightWidth(
-                dragRef.current.startWidth - (e.clientX - dragRef.current.startX),
-              )
+              const rawWidth =
+                dragRef.current.startWidth -
+                (e.clientX - dragRef.current.startX)
+              if (rawWidth <= 230) {
+                if (hitLimitRef.current !== 'min') {
+                  hitLimitRef.current = 'min'
+                  pushToast({
+                    title: 'Lebar sidebar fitur sudah minimal (230px)',
+                    variant: 'info',
+                  })
+                }
+              } else if (rawWidth >= 380) {
+                if (hitLimitRef.current !== 'max') {
+                  hitLimitRef.current = 'max'
+                  pushToast({
+                    title: 'Lebar sidebar fitur sudah maksimal (380px)',
+                    variant: 'info',
+                  })
+                }
+              } else {
+                hitLimitRef.current = null
+              }
+              setRightWidth(rawWidth)
             }}
             onPointerUp={(e) => {
               if (!dragRef.current) return
               e.currentTarget.releasePointerCapture(e.pointerId)
               dragRef.current = null
+              hitLimitRef.current = null
               setResizing(false)
             }}
             onDoubleClick={() => setRightWidth(272)}

@@ -5,6 +5,8 @@ export const ENGINE_OPTIONS = [
   'mysql',
   'mariadb',
   'sqlite',
+  'mongodb',
+  'redis',
 ] as const
 
 export const GROUP_OPTIONS = ['Local', 'Development', 'Production'] as const
@@ -23,7 +25,7 @@ export const connectionFormSchema = z
     database: z
       .string()
       .trim()
-      .min(1, 'Nama database atau file wajib diisi'),
+      .min(1, 'Nama database, index (0-15), atau file wajib diisi'),
     username: z.string().trim().optional(),
     password: z.string().optional(),
     filePath: z.string().trim().optional(),
@@ -50,7 +52,12 @@ export const connectionFormSchema = z
     }
 
     const numericPort = Number(data.port)
-    if (!data.port || Number.isNaN(numericPort) || numericPort < 1 || numericPort > 65535) {
+    if (
+      !data.port ||
+      Number.isNaN(numericPort) ||
+      numericPort < 1 ||
+      numericPort > 65535
+    ) {
       ctx.addIssue({
         code: 'custom',
         path: ['port'],
@@ -58,7 +65,11 @@ export const connectionFormSchema = z
       })
     }
 
-    if (!data.username || data.username.trim().length === 0) {
+    if (
+      data.engine !== 'mongodb' &&
+      data.engine !== 'redis' &&
+      (!data.username || data.username.trim().length === 0)
+    ) {
       ctx.addIssue({
         code: 'custom',
         path: ['username'],

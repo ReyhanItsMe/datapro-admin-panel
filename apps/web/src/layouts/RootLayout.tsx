@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { Outlet } from '@tanstack/react-router'
 import { KeyboardShortcutsModal } from '../components/dialogs/KeyboardShortcutsModal'
 import { CommandPalette } from '../components/navigation/CommandPalette'
@@ -72,7 +72,15 @@ export function RootLayout() {
 
   return (
     <>
-      <Outlet />
+      <Suspense
+        fallback={
+          <div className="flex min-h-svh items-center justify-center bg-neutral-100 text-xs text-neutral-500 dark:bg-[#0a0a0a] dark:text-neutral-400">
+            Memuat halaman DataPro...
+          </div>
+        }
+      >
+        <Outlet />
+      </Suspense>
       <CommandPalette />
       <KeyboardShortcutsModal
         open={shortcutsOpen}

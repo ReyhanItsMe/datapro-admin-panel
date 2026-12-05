@@ -12,7 +12,8 @@ Frontend routing in `apps/web` is powered by `@tanstack/react-router` (code-base
 - `apps/web/src/components/common/NotFoundView.tsx` — 404 fallback component with link back to `/`.
 - `apps/web/src/router/index.tsx` — Route tree assembly (`routeTree`), router instance (`router`), and `@tanstack/react-router` module `Register` augmentation.
 
-## Active Routes (`v0.6.0`)
+## Active Routes (`v0.9.0`)
+All 14 routes now use `lazyRouteComponent` code-splitting and `requireAuthSession` (`beforeLoad`) UX route guarding (except `/login`).
 
 | Path | Component | File |
 | --- | --- | --- |

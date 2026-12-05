@@ -14,6 +14,11 @@ import {
   CustomSelect,
   type SelectOption,
 } from '../../components/forms/CustomSelect'
+import {
+  CustomContextMenu,
+  type ContextMenuItem,
+} from '../../components/navigation/CustomContextMenu'
+import { useLongPressContext } from '../../hooks/useLongPressContext'
 import { useToastStore } from '../../stores/toastStore'
 import {
   INITIAL_REDIS_KEYS,
@@ -56,6 +61,15 @@ export function RedisKeyBrowser() {
   const [newKeyTtl, setNewKeyTtl] = useState('-1')
   const [newKeyVal, setNewKeyVal] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<RedisKeyEntry | null>(null)
+  const [keyContext, setKeyContext] = useState<{
+    x: number
+    y: number
+    entry: RedisKeyEntry
+  } | null>(null)
+  const { getItemProps: getKeyContextProps } =
+    useLongPressContext<RedisKeyEntry>((coords, entry) => {
+      setKeyContext({ x: coords.x, y: coords.y, entry })
+    })
 
   const filteredKeys = useMemo(() => {
     const q = searchText.trim().toLowerCase()
@@ -197,7 +211,7 @@ export function RedisKeyBrowser() {
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="Cari pola key (misal: session:*)..."
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-9 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-9 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
 
@@ -243,6 +257,7 @@ export function RedisKeyBrowser() {
                     key={entry.key}
                     type="button"
                     onClick={() => handleSelectKey(entry)}
+                    {...getKeyContextProps(entry)}
                     className={`flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition ${
                       isSelected
                         ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
@@ -327,7 +342,7 @@ export function RedisKeyBrowser() {
                     type="number"
                     value={effectiveTtl}
                     onChange={(e) => setTtlDraft(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                    className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
                   />
                 </div>
               </div>
@@ -341,7 +356,7 @@ export function RedisKeyBrowser() {
                   value={effectiveDraft}
                   onChange={(e) => setEditDraft(e.target.value)}
                   spellCheck={false}
-                  className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#161616] dark:text-neutral-100 dark:focus:border-neutral-500"
+                  className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#161616] dark:text-neutral-100 dark:focus:border-white"
                 />
               </div>
 
@@ -381,7 +396,7 @@ export function RedisKeyBrowser() {
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
               placeholder="misal: cache:users:count"
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
 
@@ -405,7 +420,7 @@ export function RedisKeyBrowser() {
                 type="number"
                 value={newKeyTtl}
                 onChange={(e) => setNewKeyTtl(e.target.value)}
-                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
               />
             </div>
           </div>
@@ -425,7 +440,7 @@ export function RedisKeyBrowser() {
                     ? '{"field": "value"}'
                     : '["item1", "item2"]'
               }
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
 
@@ -462,6 +477,43 @@ export function RedisKeyBrowser() {
         title="Hapus Redis Key"
         description={`Key "${deleteTarget?.key ?? ''}" akan dihapus dari Redis db0 (DEL).`}
         confirmLabel="Hapus Key"
+      />
+
+      <CustomContextMenu
+        open={Boolean(keyContext)}
+        x={keyContext?.x ?? 0}
+        y={keyContext?.y ?? 0}
+        title={keyContext?.entry.key}
+        items={
+          keyContext
+            ? ([
+                {
+                  id: 'redis-inspect',
+                  label: 'Buka Inspector Key',
+                  icon: KeyRound,
+                  onSelect: () => handleSelectKey(keyContext.entry),
+                },
+                {
+                  id: 'redis-copy',
+                  label: 'Salin Nama Key',
+                  icon: Copy,
+                  onSelect: () => {
+                    void navigator.clipboard.writeText(keyContext.entry.key)
+                    pushToast({ title: 'Nama key disalin', variant: 'info' })
+                  },
+                },
+                {
+                  id: 'redis-delete',
+                  label: 'Hapus Key (DEL)',
+                  icon: Trash2,
+                  danger: true,
+                  dividerBefore: true,
+                  onSelect: () => setDeleteTarget(keyContext.entry),
+                },
+              ] satisfies ContextMenuItem[])
+            : []
+        }
+        onClose={() => setKeyContext(null)}
       />
     </div>
   )

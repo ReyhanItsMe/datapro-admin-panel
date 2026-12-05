@@ -1,328 +1,366 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import {
-  createColumnHelper,
-  tableFeatures,
-  useTable,
-} from '@tanstack/react-table'
-import { KeyRound, Plus, Shield, Trash2, UserCheck } from 'lucide-react'
+  Plus,
+  RefreshCw,
+  Server,
+  Shield,
+  Trash2,
+  UserCheck,
+} from 'lucide-react'
 import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
 import { CustomModal } from '../../components/dialogs/CustomModal'
-import { CustomCheckbox } from '../../components/forms/CustomCheckbox'
 import {
   CustomSelect,
   type SelectOption,
 } from '../../components/forms/CustomSelect'
-import { CustomTabs } from '../../components/navigation/CustomTabs'
+import { useConnectionStore } from '../../features/connection-manager/connectionStore'
 import { AppShell } from '../../layouts/AppShell'
+import { ROUTES } from '../../router/routes'
+import { ApiClientError } from '../../services/apiClient'
+import { dbUsersService } from '../../services/dataproService'
+import { useSidebarStore } from '../../stores/sidebarStore'
 import { useToastStore } from '../../stores/toastStore'
+import type {
+  DatabaseEngineUserDto,
+  ListDbUsersResultDto,
+} from '../../types/api'
 
-interface DbUserAccount {
-  id: string
-  username: string
-  host: string
-  engine: string
-  role: 'Superuser' | 'ReadWrite' | 'ReadOnly'
-  privileges: string[]
-}
-
-const INITIAL_USERS: DbUserAccount[] = [
-  {
-    id: 'u-1',
-    username: 'postgres',
-    host: '127.0.0.1',
-    engine: 'PostgreSQL',
-    role: 'Superuser',
-    privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP'],
-  },
-  {
-    id: 'u-2',
-    username: 'app_writer',
-    host: '127.0.0.1',
-    engine: 'MySQL 8',
-    role: 'ReadWrite',
-    privileges: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
-  },
-  {
-    id: 'u-3',
-    username: 'analytics_ro',
-    host: 'localhost',
-    engine: 'PostgreSQL',
-    role: 'ReadOnly',
-    privileges: ['SELECT'],
-  },
+const ROLE_OPTIONS: SelectOption<'read' | 'readWrite' | 'admin'>[] = [
+  { value: 'read', label: 'Read Only (SELECT / READ)' },
+  { value: 'readWrite', label: 'Read & Write (CRUD)' },
+  { value: 'admin', label: 'Admin / Superuser' },
 ]
-
-const ALL_PRIVILEGES = [
-  'SELECT',
-  'INSERT',
-  'UPDATE',
-  'DELETE',
-  'CREATE',
-  'ALTER',
-  'DROP',
-] as const
-
-const ROLE_OPTIONS: SelectOption<DbUserAccount['role']>[] = [
-  { value: 'Superuser', label: 'Superuser' },
-  { value: 'ReadWrite', label: 'ReadWrite' },
-  { value: 'ReadOnly', label: 'ReadOnly' },
-]
-
-const USER_TABS = [
-  { id: 'users', label: 'Database Users', icon: UserCheck },
-  { id: 'matrix', label: 'Permission Matrix', icon: KeyRound },
-] as const
-
-const userTableFeatures = tableFeatures({})
-const userHelper = createColumnHelper<typeof userTableFeatures, DbUserAccount>()
 
 export function UsersPage() {
+  const connections = useConnectionStore((state) => state.connections)
+  const loadConnections = useConnectionStore((state) => state.loadConnections)
+  const selectedConnectionId = useSidebarStore(
+    (state) => state.selectedConnectionId,
+  )
   const pushToast = useToastStore((state) => state.pushToast)
-  const [users, setUsers] = useState<DbUserAccount[]>(INITIAL_USERS)
-  const [activeTab, setActiveTab] = useState<'users' | 'matrix'>('users')
-  const [selectedUserId, setSelectedUserId] = useState<string>(INITIAL_USERS[0].id)
+
+  const connectedConnections = useMemo(
+    () => connections.filter((c) => c.status === 'connected'),
+    [connections],
+  )
+
+  const [manualConnId, setManualConnId] = useState('')
+  const activeConnId = useMemo(() => {
+    if (
+      manualConnId &&
+      connectedConnections.some((c) => c.id === manualConnId)
+    ) {
+      return manualConnId
+    }
+    if (
+      selectedConnectionId &&
+      connectedConnections.some((c) => c.id === selectedConnectionId)
+    ) {
+      return selectedConnectionId
+    }
+    return connectedConnections[0]?.id ?? ''
+  }, [manualConnId, selectedConnectionId, connectedConnections])
+
+  const [usersResult, setUsersResult] = useState<ListDbUsersResultDto | null>(
+    null,
+  )
+  const [loading, setLoading] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
-  const [username, setUsername] = useState('')
-  const [host, setHost] = useState('127.0.0.1')
-  const [role, setRole] = useState<DbUserAccount['role']>('ReadOnly')
-  const [deleteTarget, setDeleteTarget] = useState<DbUserAccount | null>(null)
-
-  const selectedUser = useMemo(
-    () => users.find((u) => u.id === selectedUserId) ?? users[0],
-    [users, selectedUserId],
+  const [newUsername, setNewUsername] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [newHost, setNewHost] = useState('%')
+  const [newRole, setNewRole] = useState<'read' | 'readWrite' | 'admin'>(
+    'readWrite',
   )
+  const [saving, setSaving] = useState(false)
 
-  const userSelectOptions: SelectOption<string>[] = useMemo(
-    () =>
-      users.map((u) => ({
-        value: u.id,
-        label: `${u.username}@${u.host}`,
-        description: `${u.engine} · ${u.role}`,
-      })),
-    [users],
-  )
+  const [deleteTarget, setDeleteTarget] =
+    useState<DatabaseEngineUserDto | null>(null)
 
-  const columns = useMemo(
-    () =>
-      userHelper.columns([
-        userHelper.accessor('username', {
-          header: 'USERNAME',
-          cell: (info) => (
-            <span className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
-              {info.getValue()}
-            </span>
-          ),
-        }),
-        userHelper.accessor('host', {
-          header: 'HOST',
-          cell: (info) => (
-            <span className="font-mono text-xs">{info.getValue()}</span>
-          ),
-        }),
-        userHelper.accessor('engine', {
-          header: 'ENGINE',
-        }),
-        userHelper.accessor('role', {
-          header: 'ROLE',
-          cell: (info) => (
-            <span className="rounded border border-neutral-200 px-2 py-0.5 text-[10px] font-medium dark:border-neutral-800">
-              {info.getValue()}
-            </span>
-          ),
-        }),
-        userHelper.display({
-          id: 'privs',
-          header: 'PRIVILEGES',
-          cell: ({ row }) => (
-            <span className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-              {row.original.privileges.join(', ')}
-            </span>
-          ),
-        }),
-        userHelper.display({
-          id: 'actions',
-          header: 'AKSI',
-          cell: ({ row }) => (
-            <button
-              type="button"
-              onClick={() => setDeleteTarget(row.original)}
-              aria-label={`Hapus user ${row.original.username}`}
-              className="rounded-md p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          ),
-        }),
-      ]),
-    [],
-  )
+  const fetchUsers = useCallback(async (connId: string) => {
+    if (!connId) return
+    setLoading(true)
+    setErrorMsg(null)
+    try {
+      const data = await dbUsersService.list(connId)
+      setUsersResult(data)
+    } catch (error) {
+      setUsersResult(null)
+      setErrorMsg(
+        error instanceof ApiClientError
+          ? error.message
+          : 'Gagal memuat user database.',
+      )
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
-  const table = useTable({
-    features: userTableFeatures,
-    columns,
-    data: users,
-  })
+  useEffect(() => {
+    void loadConnections()
+  }, [loadConnections])
 
-  const togglePrivilege = (priv: string) => {
-    if (!selectedUser) return
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id !== selectedUser.id) return u
-        const exists = u.privileges.includes(priv)
-        return {
-          ...u,
-          privileges: exists
-            ? u.privileges.filter((p) => p !== priv)
-            : [...u.privileges, priv],
+  useEffect(() => {
+    if (!activeConnId) return
+    let cancelled = false
+    dbUsersService
+      .list(activeConnId)
+      .then((data) => {
+        if (!cancelled) {
+          setUsersResult(data)
+          setErrorMsg(null)
         }
-      }),
-    )
-    pushToast({
-      title: `Hak akses ${priv} diperbarui untuk ${selectedUser.username}`,
-      variant: 'info',
-    })
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setUsersResult(null)
+          setErrorMsg(
+            error instanceof ApiClientError
+              ? error.message
+              : 'Gagal memuat user database.',
+          )
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId])
+
+  const connOptions: SelectOption<string>[] = useMemo(
+    () =>
+      connectedConnections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        description: `${c.engine.toUpperCase()} · ${c.database}`,
+        icon: Server,
+      })),
+    [connectedConnections],
+  )
+
+  const activeConnection = connectedConnections.find(
+    (c) => c.id === activeConnId,
+  )
+
+  const handleCreateUser = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!activeConnId) return
+
+    setSaving(true)
+    try {
+      await dbUsersService.create({
+        connectionId: activeConnId,
+        username: newUsername,
+        password: newPassword,
+        host: newHost,
+        database: activeConnection?.database,
+        role: newRole,
+      })
+      pushToast({
+        title: `User "${newUsername}" dibuat`,
+        variant: 'success',
+      })
+      setNewUsername('')
+      setNewPassword('')
+      setCreateOpen(false)
+      await fetchUsers(activeConnId)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal membuat user database',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Periksa hak akses akun aktif.',
+        variant: 'error',
+      })
+    } finally {
+      setSaving(false)
+    }
   }
 
-  const handleCreateUser = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const cleaned = username.trim()
-    if (!cleaned) return
-
-    const defaultPrivs =
-      role === 'Superuser'
-        ? [...ALL_PRIVILEGES]
-        : role === 'ReadWrite'
-          ? ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
-          : ['SELECT']
-
-    setUsers((prev) => [
-      ...prev,
-      {
-        id: `u-${Date.now()}`,
-        username: cleaned,
-        host: host.trim() || '127.0.0.1',
-        engine: 'PostgreSQL',
-        role,
-        privileges: defaultPrivs,
-      },
-    ])
-    setUsername('')
-    setCreateOpen(false)
-    pushToast({ title: `User "${cleaned}" ditambahkan`, variant: 'success' })
+  const handleConfirmDelete = async () => {
+    if (!activeConnId || !deleteTarget) return
+    try {
+      await dbUsersService.remove({
+        connectionId: activeConnId,
+        username: deleteTarget.username,
+        host: deleteTarget.host,
+        database: activeConnection?.database,
+      })
+      pushToast({
+        title: `User "${deleteTarget.username}" dihapus`,
+        variant: 'info',
+      })
+      await fetchUsers(activeConnId)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menghapus user',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Operasi DROP USER ditolak.',
+        variant: 'error',
+      })
+    } finally {
+      setDeleteTarget(null)
+    }
   }
 
   return (
     <AppShell title="Users & Permissions">
-      <section className="flex flex-col justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-900 dark:border-neutral-800 dark:bg-[#181818] dark:text-white">
-            <Shield className="h-4 w-4" />
-          </span>
-          <div>
-            <h2 className="text-base font-semibold text-neutral-950 dark:text-white">
-              Database Users & Roles
-            </h2>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Inspeksi role dan matriks privileges per akun database.
-            </p>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">
+            Manajemen User Database
+          </h2>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            Kelola akun & hak akses di level engine (PostgreSQL, MySQL,
+            MariaDB, MongoDB, Redis). Login panel tetap single-user admin lokal.
+          </p>
         </div>
+      </div>
 
-        <button
-          type="button"
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Tambah User DB
-        </button>
-      </section>
-
-      <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="border-b border-neutral-200 p-4 dark:border-neutral-800">
-          <CustomTabs
-            layoutId="users-tabs"
-            items={USER_TABS}
-            activeId={activeTab}
-            onChange={setActiveTab}
-          />
-        </div>
-
-        {activeTab === 'users' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                {table.getHeaderGroups().map((group) => (
-                  <tr
-                    key={group.id}
-                    className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
-                  >
-                    {group.headers.map((header) => (
-                      <th key={header.id} className="px-5 py-3">
-                        {header.isPlaceholder ? null : (
-                          <table.FlexRender header={header} />
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                ))}
-              </thead>
-              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                {table.getRowModel().rows.map((row) => (
-                  <tr
-                    key={row.id}
-                    className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
-                  >
-                    {row.getAllCells().map((cell) => (
-                      <td
-                        key={cell.id}
-                        className="px-5 py-3.5 text-xs text-neutral-700 dark:text-neutral-300"
-                      >
-                        <table.FlexRender cell={cell} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="space-y-4 p-5">
+      {connectedConnections.length === 0 ? (
+        <section className="rounded-xl border border-neutral-200 bg-white p-10 text-center dark:border-neutral-800 dark:bg-[#121212]">
+          <UserCheck className="mx-auto h-8 w-8 text-neutral-400 dark:text-neutral-500" />
+          <p className="mt-3 text-sm font-medium text-neutral-950 dark:text-white">
+            Belum ada koneksi database yang terhubung
+          </p>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            Hubungkan server database di halaman Connections untuk mengelola akun
+            user engine.
+          </p>
+          <Link
+            to={ROUTES.CONNECTIONS}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+          >
+            Buka Connections
+          </Link>
+        </section>
+      ) : (
+        <>
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
             <CustomSelect
-              label="Pilih Akun Database"
-              value={selectedUser?.id ?? ''}
-              onChange={setSelectedUserId}
-              options={userSelectOptions}
-              className="sm:w-72"
+              value={activeConnId}
+              onChange={setManualConnId}
+              options={connOptions}
+              className="w-full min-w-[180px] sm:w-64"
             />
 
-            {selectedUser ? (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                {ALL_PRIVILEGES.map((priv) => (
-                  <div
-                    key={priv}
-                    className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 dark:border-neutral-800 dark:bg-[#171717]"
-                  >
-                    <CustomCheckbox
-                      checked={selectedUser.privileges.includes(priv)}
-                      onChange={() => togglePrivilege(priv)}
-                      label={priv}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        )}
-      </section>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void fetchUsers(activeConnId)}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                />
+                Segarkan
+              </button>
+
+              {usersResult?.supported ? (
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tambah User DB
+                </button>
+              ) : null}
+            </div>
+          </section>
+
+          {errorMsg ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+              {errorMsg}
+            </div>
+          ) : null}
+
+          {usersResult?.message ? (
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-700 dark:border-neutral-800 dark:bg-[#161616] dark:text-neutral-300">
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <Shield className="h-3.5 w-3.5" />
+                Info Engine:
+              </span>{' '}
+              {usersResult.message}
+            </div>
+          ) : null}
+
+          {usersResult && usersResult.supported ? (
+            <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
+              {usersResult.users.length === 0 ? (
+                <p className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                  Belum ada user database ditemukan.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-neutral-200 text-[11px] text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400">
+                      <tr>
+                        <th className="px-4 py-3">Username</th>
+                        <th className="px-4 py-3">Host / Scope</th>
+                        <th className="px-4 py-3">Role / Privileges</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                      {usersResult.users.map((u, idx) => (
+                        <tr key={`${u.username}-${u.host}-${idx}`}>
+                          <td className="px-4 py-2.5 font-mono font-semibold text-neutral-950 dark:text-white">
+                            {u.username}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-neutral-600 dark:text-neutral-300">
+                            {u.host}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex flex-wrap gap-1">
+                              {u.roles.map((role) => (
+                                <span
+                                  key={role}
+                                  className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] font-medium dark:border-neutral-800"
+                                >
+                                  {role}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {u.canLogin ? 'Login aktif' : 'Disabled'}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(u)}
+                              aria-label={`Hapus user ${u.username}`}
+                              className="rounded p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          ) : null}
+        </>
+      )}
 
       <CustomModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Tambah User Database"
+        title="Tambah User Database Engine"
+        description={`Target: ${activeConnection?.name ?? '-'} (${activeConnection?.engine.toUpperCase() ?? ''})`}
       >
-        <form onSubmit={handleCreateUser} className="space-y-3.5">
+        <form onSubmit={handleCreateUser} className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
               Username
@@ -330,47 +368,64 @@ export function UsersPage() {
             <input
               type="text"
               required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="reporting_user"
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
+              value={newUsername}
+              onChange={(e) => setNewUsername(e.target.value)}
+              placeholder="app_writer"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Password
+            </label>
+            <input
+              type="password"
+              required
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Masukkan password"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+            />
+          </div>
+
+          {activeConnection?.engine === 'mysql' ||
+          activeConnection?.engine === 'mariadb' ? (
             <div>
               <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                Host
+                Host Scope
               </label>
               <input
                 type="text"
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
+                value={newHost}
+                onChange={(e) => setNewHost(e.target.value)}
+                placeholder="%"
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
               />
             </div>
+          ) : null}
 
-            <CustomSelect
-              label="Role Template"
-              value={role}
-              onChange={setRole}
-              options={ROLE_OPTIONS}
-            />
-          </div>
+          <CustomSelect
+            label="Tingkat Akses"
+            value={newRole}
+            onChange={setNewRole}
+            options={ROLE_OPTIONS}
+          />
 
-          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3.5 dark:border-neutral-800">
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
             <button
               type="button"
               onClick={() => setCreateOpen(false)}
-              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:text-neutral-300"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+              disabled={saving}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
             >
-              Simpan User
+              {saving ? 'Menyimpan...' : 'Buat User'}
             </button>
           </div>
         </form>
@@ -379,18 +434,15 @@ export function UsersPage() {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          if (deleteTarget) {
-            setUsers((prev) => prev.filter((u) => u.id !== deleteTarget.id))
-            pushToast({
-              title: `User "${deleteTarget.username}" dihapus`,
-              variant: 'info',
-            })
-          }
-        }}
-        title="Hapus User Database"
-        description={`Cabut akses dan hapus user "${deleteTarget?.username ?? ''}"?`}
+        onConfirm={() => void handleConfirmDelete()}
+        title="Hapus User Database?"
+        description={
+          deleteTarget
+            ? `Akun "${deleteTarget.username}" (${deleteTarget.host}) akan dihapus permanen dari server database.`
+            : ''
+        }
         confirmLabel="Hapus User"
+        destructive
       />
     </AppShell>
   )

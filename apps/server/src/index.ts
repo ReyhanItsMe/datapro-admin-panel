@@ -1,9 +1,11 @@
 import { createServer } from './bootstrap/app.js'
-
-const host = process.env.DATAPRO_HOST ?? '127.0.0.1'
-const port = Number(process.env.DATAPRO_PORT ?? 8080)
+import { loadRuntimeConfig } from './config/authConfig.js'
 
 async function main() {
+  const initialConfig = loadRuntimeConfig()
+  const host = process.env.DATAPRO_HOST ?? initialConfig.server.host
+  const port = Number(process.env.DATAPRO_PORT ?? initialConfig.server.port)
+
   const app = createServer()
 
   try {

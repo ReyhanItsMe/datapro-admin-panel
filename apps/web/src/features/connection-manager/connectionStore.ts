@@ -1,6 +1,21 @@
 import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { connectionsService, explorerService } from '../../services/dataproService'
+import { getSafeLocalStorage } from '../../stores/persistStorage'
+import { useSidebarStore } from '../../stores/sidebarStore'
+import type {
+  ConnectionProfileDto,
+  ConnectionTestResultDto,
+  CreateConnectionDto,
+} from '../../types/api'
 
-export type ConnectionEngine = 'postgresql' | 'mysql' | 'mariadb' | 'sqlite'
+export type ConnectionEngine =
+  | 'postgresql'
+  | 'mysql'
+  | 'mariadb'
+  | 'sqlite'
+  | 'mongodb'
+  | 'redis'
 export type ConnectionGroup = 'Local' | 'Development' | 'Production'
 export type ConnectionStatus = 'connected' | 'disconnected'
 
@@ -15,138 +30,174 @@ export interface ConnectionProfile {
   username: string
   filePath?: string
   ssl: boolean
+  hasPassword?: boolean
   status: ConnectionStatus
   latencyMs: number
   lastTestedAt: string
 }
 
-interface ConnectionState {
-  connections: ConnectionProfile[]
-  addConnection: (
-    payload: Omit<
-      ConnectionProfile,
-      'id' | 'status' | 'latencyMs' | 'lastTestedAt'
-    >,
-  ) => void
-  updateConnection: (
-    id: string,
-    payload: Omit<
-      ConnectionProfile,
-      'id' | 'status' | 'latencyMs' | 'lastTestedAt'
-    >,
-  ) => void
-  deleteConnection: (id: string) => void
-  toggleConnect: (id: string) => void
-  recordTestResult: (id: string, latencyMs: number) => void
+function mapDtoToProfile(dto: ConnectionProfileDto): ConnectionProfile {
+  const normalizedEngine: ConnectionEngine =
+    dto.engine === 'postgresql' ||
+    dto.engine === 'mysql' ||
+    dto.engine === 'mariadb' ||
+    dto.engine === 'sqlite' ||
+    dto.engine === 'mongodb' ||
+    dto.engine === 'redis'
+      ? dto.engine
+      : 'sqlite'
+
+  return {
+    id: dto.id,
+    name: dto.name,
+    engine: normalizedEngine,
+    group: dto.group,
+    host: dto.host,
+    port: normalizedEngine === 'sqlite' ? '-' : String(dto.port),
+    database: dto.database,
+    username: dto.username,
+    filePath: dto.filePath,
+    ssl: dto.ssl,
+    hasPassword: dto.hasPassword,
+    status: dto.status === 'connected' ? 'connected' : 'disconnected',
+    latencyMs: dto.lastLatencyMs ?? 0,
+    lastTestedAt: dto.lastTestedAt ?? 'Belum diuji',
+  }
 }
 
-const INITIAL_CONNECTIONS: ConnectionProfile[] = [
-  {
-    id: 'conn-pg',
-    name: 'Local PostgreSQL',
-    engine: 'postgresql',
-    group: 'Local',
-    host: '127.0.0.1',
-    port: '5432',
-    database: 'datapro_core',
-    username: 'postgres',
-    ssl: false,
-    status: 'connected',
-    latencyMs: 11,
-    lastTestedAt: '2 menit lalu',
-  },
-  {
-    id: 'conn-mysql',
-    name: 'Local MySQL 8',
-    engine: 'mysql',
-    group: 'Development',
-    host: '127.0.0.1',
-    port: '3306',
-    database: 'ecommerce_id',
-    username: 'root',
-    ssl: false,
-    status: 'connected',
-    latencyMs: 16,
-    lastTestedAt: '5 menit lalu',
-  },
-  {
-    id: 'conn-maria',
-    name: 'MariaDB Dev',
-    engine: 'mariadb',
-    group: 'Development',
-    host: '127.0.0.1',
-    port: '3307',
-    database: 'inventory_dev',
-    username: 'dev_user',
-    ssl: true,
-    status: 'disconnected',
-    latencyMs: 24,
-    lastTestedAt: '18 menit lalu',
-  },
-  {
-    id: 'conn-sqlite',
-    name: 'App Local SQLite',
-    engine: 'sqlite',
-    group: 'Local',
-    host: 'localhost',
-    port: '-',
-    database: 'main',
-    username: 'local',
-    filePath: 'storage/app.sqlite',
-    ssl: false,
-    status: 'connected',
-    latencyMs: 3,
-    lastTestedAt: 'Baru saja',
-  },
-]
+interface ConnectionState {
+  connections: ConnectionProfile[]
+  loading: boolean
+  loadedFromServer: boolean
+  loadConnections: () => Promise<ConnectionProfile[]>
+  addConnection: (payload: CreateConnectionDto) => Promise<ConnectionProfile>
+  updateConnection: (
+    id: string,
+    payload: Partial<CreateConnectionDto>,
+  ) => Promise<ConnectionProfile>
+  deleteConnection: (id: string) => Promise<void>
+  testConnection: (id: string) => Promise<ConnectionTestResultDto>
+  toggleConnect: (id: string) => Promise<ConnectionProfile>
+}
 
-export const useConnectionStore = create<ConnectionState>((set) => ({
-  connections: INITIAL_CONNECTIONS,
-  addConnection: (payload) =>
-    set((state) => ({
-      connections: [
-        {
-          ...payload,
-          id: `conn-${Date.now()}`,
-          status: 'disconnected',
-          latencyMs: 0,
-          lastTestedAt: 'Belum diuji',
-        },
-        ...state.connections,
-      ],
-    })),
-  updateConnection: (id, payload) =>
-    set((state) => ({
-      connections: state.connections.map((conn) =>
-        conn.id === id ? { ...conn, ...payload } : conn,
-      ),
-    })),
-  deleteConnection: (id) =>
-    set((state) => ({
-      connections: state.connections.filter((conn) => conn.id !== id),
-    })),
-  toggleConnect: (id) =>
-    set((state) => ({
-      connections: state.connections.map((conn) =>
-        conn.id === id
-          ? {
-              ...conn,
-              status:
-                conn.status === 'connected' ? 'disconnected' : 'connected',
+export const useConnectionStore = create<ConnectionState>()(
+  persist(
+    (set, get) => ({
+      connections: [],
+      loading: false,
+      loadedFromServer: false,
+      loadConnections: async () => {
+        set({ loading: true })
+        try {
+          const list = await connectionsService.list()
+          const mapped = list.map(mapDtoToProfile)
+          set({
+            connections: mapped,
+            loading: false,
+            loadedFromServer: true,
+          })
+          // Sync objects for connected profiles
+          const sidebar = useSidebarStore.getState()
+          for (const conn of mapped) {
+            if (conn.status === 'connected') {
+              void Promise.all([
+                explorerService.getDatabases(conn.id),
+                explorerService.getTables(conn.id),
+              ])
+                .then(([dbs, tables]) => {
+                  sidebar.setConnectionObjects(conn.id, dbs, tables)
+                })
+                .catch(() => {
+                  // Ignore background fetch error; page views handle errors explicitly
+                })
+            } else {
+              sidebar.clearConnectionObjects(conn.id)
             }
-          : conn,
-      ),
-    })),
-  recordTestResult: (id, latencyMs) =>
-    set((state) => ({
-      connections: state.connections.map((conn) =>
-        conn.id === id
-          ? {
-              ...conn,
-              latencyMs,
-              lastTestedAt: 'Baru saja',
-            }
-          : conn,
-      ),
-    })),
-}))
+          }
+          return mapped
+        } catch {
+          set({ loading: false })
+          return get().connections
+        }
+      },
+      addConnection: async (payload) => {
+        const created = await connectionsService.create(payload)
+        const profile = mapDtoToProfile(created)
+        set((state) => ({
+          connections: [profile, ...state.connections],
+          loadedFromServer: true,
+        }))
+        return profile
+      },
+      updateConnection: async (id, payload) => {
+        const updated = await connectionsService.update(id, payload)
+        const profile = mapDtoToProfile(updated)
+        set((state) => ({
+          connections: state.connections.map((conn) =>
+            conn.id === id ? profile : conn,
+          ),
+        }))
+        return profile
+      },
+      deleteConnection: async (id) => {
+        await connectionsService.remove(id)
+        useSidebarStore.getState().clearConnectionObjects(id)
+        set((state) => ({
+          connections: state.connections.filter((conn) => conn.id !== id),
+        }))
+      },
+      testConnection: async (id) => {
+        const result = await connectionsService.test(id)
+        if (result.ok) {
+          set((state) => ({
+            connections: state.connections.map((conn) =>
+              conn.id === id
+                ? {
+                    ...conn,
+                    latencyMs: result.latencyMs,
+                    lastTestedAt: 'Baru saja',
+                  }
+                : conn,
+            ),
+          }))
+        }
+        return result
+      },
+      toggleConnect: async (id) => {
+        const current = get().connections.find((c) => c.id === id)
+        const dto =
+          current?.status === 'connected'
+            ? await connectionsService.disconnect(id)
+            : await connectionsService.connect(id)
+        const profile = mapDtoToProfile(dto)
+        const sidebar = useSidebarStore.getState()
+        if (profile.status === 'connected') {
+          try {
+            const [dbs, tables] = await Promise.all([
+              explorerService.getDatabases(id),
+              explorerService.getTables(id),
+            ])
+            sidebar.setConnectionObjects(id, dbs, tables)
+          } catch {
+            // Let explicit views surface errors if metadata fails
+          }
+        } else {
+          sidebar.clearConnectionObjects(id)
+        }
+        set((state) => ({
+          connections: state.connections.map((conn) =>
+            conn.id === id ? profile : conn,
+          ),
+        }))
+        return profile
+      },
+    }),
+    {
+      name: 'datapro.connections.v1',
+      storage: getSafeLocalStorage(),
+      partialize: (state) => ({
+        connections: state.connections,
+      }),
+    },
+  ),
+)

@@ -1,85 +1,120 @@
-import { useState } from 'react'
-import { Blocks, CheckCircle2, ShieldAlert } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Blocks, Plus, Trash2 } from 'lucide-react'
 import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
+import { CustomModal } from '../../components/dialogs/CustomModal'
 import { CustomSwitch } from '../../components/forms/CustomSwitch'
-import { CustomTabs } from '../../components/navigation/CustomTabs'
 import { AppShell } from '../../layouts/AppShell'
+import { ApiClientError } from '../../services/apiClient'
+import { pluginsService } from '../../services/dataproService'
 import { useToastStore } from '../../stores/toastStore'
-
-interface PluginItem {
-  id: string
-  name: string
-  version: string
-  author: string
-  description: string
-  compatibleWith: string
-  permissions: string[]
-  installed: boolean
-  enabled: boolean
-}
-
-const INITIAL_PLUGINS: PluginItem[] = [
-  {
-    id: 'plugin-erd',
-    name: 'ERD Schema Visualizer',
-    version: '1.0.0',
-    author: 'DataPro Official',
-    description:
-      'Visualisasi relasi antar tabel dan foreign key secara interaktif.',
-    compatibleWith: 'Core >=0.1.0',
-    permissions: ['metadata:read'],
-    installed: true,
-    enabled: true,
-  },
-  {
-    id: 'plugin-formatter',
-    name: 'SQL Beautifier Pro',
-    version: '1.2.1',
-    author: 'DataPro Official',
-    description: 'Aturan formatting SQL lanjutan untuk multi-dialek.',
-    compatibleWith: 'Core >=0.1.0',
-    permissions: ['editor:transform'],
-    installed: true,
-    enabled: false,
-  },
-  {
-    id: 'plugin-mongo-inspector',
-    name: 'MongoDB Document Inspector',
-    version: '0.9.0',
-    author: 'Community',
-    description:
-      'Ekstensi adapter dan inspector BSON untuk persiapan integrasi P1.',
-    compatibleWith: 'Core >=0.5.0',
-    permissions: ['adapter:register', 'query:execute'],
-    installed: false,
-    enabled: false,
-  },
-]
-
-const PLUGIN_TABS = [
-  { id: 'installed', label: 'Terpasang' },
-  { id: 'marketplace', label: 'Direktori Plugin' },
-] as const
+import type { PluginManifestDto } from '../../types/api'
 
 export function PluginsPage() {
   const pushToast = useToastStore((state) => state.pushToast)
-  const [tab, setTab] = useState<'installed' | 'marketplace'>('installed')
-  const [plugins, setPlugins] = useState<PluginItem[]>(INITIAL_PLUGINS)
-  const [approveInstallTarget, setApproveInstallTarget] =
-    useState<PluginItem | null>(null)
+  const [plugins, setPlugins] = useState<PluginManifestDto[]>([])
+  const [loading, setLoading] = useState(true)
 
-  const visiblePlugins = plugins.filter((p) =>
-    tab === 'installed' ? p.installed : !p.installed,
+  const [addOpen, setAddOpen] = useState(false)
+  const [pluginId, setPluginId] = useState('')
+  const [pluginName, setPluginName] = useState('')
+  const [pluginVersion, setPluginVersion] = useState('1.0.0')
+  const [pluginDesc, setPluginDesc] = useState('')
+  const [pluginPerms, setPluginPerms] = useState('metadata:read')
+  const [saving, setSaving] = useState(false)
+
+  const [deleteTarget, setDeleteTarget] = useState<PluginManifestDto | null>(
+    null,
   )
 
-  const handleToggleEnabled = (pluginId: string, nextVal: boolean) => {
-    setPlugins((prev) =>
-      prev.map((p) => (p.id === pluginId ? { ...p, enabled: nextVal } : p)),
-    )
-    pushToast({
-      title: `Plugin ${nextVal ? 'diaktifkan' : 'dinonaktifkan'}`,
-      variant: 'info',
-    })
+  useEffect(() => {
+    let cancelled = false
+    pluginsService
+      .list()
+      .then((list) => {
+        if (!cancelled) setPlugins(list)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const handleToggle = async (plugin: PluginManifestDto, enabled: boolean) => {
+    try {
+      const updated = await pluginsService.toggle(plugin.id, enabled)
+      setPlugins((prev) =>
+        prev.map((p) => (p.id === plugin.id ? updated : p)),
+      )
+      pushToast({
+        title: `${updated.name} ${enabled ? 'diaktifkan' : 'dinonaktifkan'}`,
+        variant: 'info',
+      })
+    } catch (error) {
+      pushToast({
+        title: 'Gagal mengubah status plugin',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi gagal.',
+        variant: 'error',
+      })
+    }
+  }
+
+  const handleRegister = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSaving(true)
+    try {
+      const created = await pluginsService.register({
+        id: pluginId,
+        name: pluginName,
+        version: pluginVersion,
+        description: pluginDesc,
+        permissions: pluginPerms
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      })
+      setPlugins((prev) => [...prev, created])
+      pushToast({
+        title: `Plugin "${created.name}" terdaftar`,
+        variant: 'success',
+      })
+      setPluginId('')
+      setPluginName('')
+      setPluginDesc('')
+      setAddOpen(false)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal mendaftarkan plugin',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Periksa manifest plugin.',
+        variant: 'error',
+      })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return
+    try {
+      await pluginsService.remove(deleteTarget.id)
+      setPlugins((prev) => prev.filter((p) => p.id !== deleteTarget.id))
+      pushToast({ title: `Plugin "${deleteTarget.name}" dihapus`, variant: 'info' })
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menghapus plugin',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi gagal.',
+        variant: 'error',
+      })
+    } finally {
+      setDeleteTarget(null)
+    }
   }
 
   return (
@@ -91,30 +126,33 @@ export function PluginsPage() {
           </span>
           <div>
             <h2 className="text-base font-semibold text-neutral-950 dark:text-white">
-              Plugin System
+              Plugin Registry
             </h2>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Instalasi plugin memerlukan persetujuan izin eksplisit (PRD Section
-              17).
+              Ekstensi modular yang dikelola langsung oleh backend registry (
+              {plugins.filter((p) => p.enabled).length} aktif / {plugins.length}{' '}
+              total).
             </p>
           </div>
         </div>
 
-        <CustomTabs
-          layoutId="plugin-tabs"
-          items={PLUGIN_TABS}
-          activeId={tab}
-          onChange={setTab}
-        />
+        <button
+          type="button"
+          onClick={() => setAddOpen(true)}
+          className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          Daftarkan Plugin
+        </button>
       </section>
 
-      <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {visiblePlugins.length === 0 ? (
-          <div className="col-span-full rounded-xl border border-dashed border-neutral-300 bg-white p-8 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-400">
-            Semua plugin pada kategori ini sudah terpasang.
-          </div>
-        ) : (
-          visiblePlugins.map((plugin) => (
+      {loading && plugins.length === 0 ? (
+        <section className="rounded-xl border border-neutral-200 bg-white p-10 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-[#121212]">
+          Memuat daftar plugin...
+        </section>
+      ) : (
+        <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {plugins.map((plugin) => (
             <div
               key={plugin.id}
               className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#121212]"
@@ -122,89 +160,169 @@ export function PluginsPage() {
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-semibold text-neutral-950 dark:text-white">
                         {plugin.name}
                       </h3>
                       <span className="rounded border border-neutral-200 px-1.5 py-0.5 font-mono text-[10px] dark:border-neutral-800">
                         v{plugin.version}
                       </span>
+                      <span className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] uppercase dark:border-neutral-800">
+                        {plugin.source}
+                      </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-                      {plugin.author} · {plugin.compatibleWith}
+                    <p className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+                      {plugin.description}
                     </p>
                   </div>
 
-                  {plugin.installed ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Installed
-                    </span>
+                  {plugin.source === 'custom' ? (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(plugin)}
+                      aria-label={`Hapus ${plugin.name}`}
+                      className="rounded p-1.5 text-neutral-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   ) : null}
                 </div>
 
-                <p className="mt-3 text-xs text-neutral-600 dark:text-neutral-300">
-                  {plugin.description}
-                </p>
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {plugin.permissions.map((perm) => (
-                    <span
-                      key={perm}
-                      className="inline-flex items-center gap-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] text-neutral-600 dark:border-neutral-800 dark:bg-[#181818] dark:text-neutral-400"
-                    >
-                      <ShieldAlert className="h-2.5 w-2.5" />
-                      {perm}
-                    </span>
-                  ))}
-                </div>
+                {plugin.permissions.length > 0 ? (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {plugin.permissions.map((perm) => (
+                      <span
+                        key={perm}
+                        className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-[10px] text-neutral-700 dark:bg-[#1b1b1b] dark:text-neutral-300"
+                      >
+                        {perm}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </div>
 
-              <div className="mt-4 border-t border-neutral-200 pt-3.5 dark:border-neutral-800">
-                {plugin.installed ? (
-                  <CustomSwitch
-                    checked={plugin.enabled}
-                    onChange={(next) => handleToggleEnabled(plugin.id, next)}
-                    label={plugin.enabled ? 'Plugin Aktif' : 'Plugin Nonaktif'}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setApproveInstallTarget(plugin)}
-                    className="w-full rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-                  >
-                    Pasang Plugin
-                  </button>
-                )}
+              <div className="mt-4 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                <CustomSwitch
+                  checked={plugin.enabled}
+                  onChange={(enabled) => void handleToggle(plugin, enabled)}
+                  label={plugin.enabled ? 'Aktif' : 'Nonaktif'}
+                />
               </div>
             </div>
-          ))
-        )}
-      </section>
+          ))}
+        </section>
+      )}
+
+      <CustomModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Daftarkan Plugin Kustom"
+        description="Manifest disimpan ke storage/plugins.json"
+      >
+        <form onSubmit={handleRegister} className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                Plugin ID
+              </label>
+              <input
+                type="text"
+                required
+                value={pluginId}
+                onChange={(e) => setPluginId(e.target.value)}
+                placeholder="custom-csv-sync"
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                Versi
+              </label>
+              <input
+                type="text"
+                required
+                value={pluginVersion}
+                onChange={(e) => setPluginVersion(e.target.value)}
+                placeholder="1.0.0"
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Nama Plugin
+            </label>
+            <input
+              type="text"
+              required
+              value={pluginName}
+              onChange={(e) => setPluginName(e.target.value)}
+              placeholder="Custom CSV Sync"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Deskripsi
+            </label>
+            <textarea
+              rows={2}
+              required
+              value={pluginDesc}
+              onChange={(e) => setPluginDesc(e.target.value)}
+              placeholder="Penjelasan fungsi plugin..."
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Permissions (pisahkan dengan koma)
+            </label>
+            <input
+              type="text"
+              value={pluginPerms}
+              onChange={(e) => setPluginPerms(e.target.value)}
+              placeholder="metadata:read, query:execute"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+            <button
+              type="button"
+              onClick={() => setAddOpen(false)}
+              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:text-neutral-300"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+            >
+              {saving ? 'Menyimpan...' : 'Simpan Plugin'}
+            </button>
+          </div>
+        </form>
+      </CustomModal>
 
       <ConfirmDialog
-        open={Boolean(approveInstallTarget)}
-        onClose={() => setApproveInstallTarget(null)}
-        destructive={false}
-        onConfirm={() => {
-          if (approveInstallTarget) {
-            setPlugins((prev) =>
-              prev.map((p) =>
-                p.id === approveInstallTarget.id
-                  ? { ...p, installed: true, enabled: true }
-                  : p,
-              ),
-            )
-            setTab('installed')
-            pushToast({
-              title: `Plugin "${approveInstallTarget.name}" dipasang`,
-              variant: 'success',
-            })
-          }
-        }}
-        title="Persetujuan Izin Plugin"
-        description={`Plugin "${approveInstallTarget?.name ?? ''}" meminta izin: ${approveInstallTarget?.permissions.join(', ') ?? ''}. Setujui pemasangan?`}
-        confirmLabel="Setujui & Pasang"
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+        title="Hapus Plugin Kustom?"
+        description={
+          deleteTarget
+            ? `Plugin "${deleteTarget.name}" akan dihapus dari registry.`
+            : ''
+        }
+        confirmLabel="Hapus"
+        destructive
       />
     </AppShell>
   )

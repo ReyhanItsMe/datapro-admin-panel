@@ -1,7 +1,7 @@
 {
   "name": "datapro-admin-panel",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.17.0",
   "type": "module",
   "description": "DataPro Admin Panel — Universal local-first database administration platform",
   "workspaces": [
@@ -10,15 +10,21 @@
     "packages/adapters/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace=@datapro/web",
+    "dev": "npm run build:packages && concurrently -n web,server -c cyan,green \"npm run dev:web\" \"npm run dev --workspace=@datapro/server\"",
     "dev:web": "npm run dev --workspace=@datapro/web",
-    "dev:server": "npm run dev --workspace=@datapro/server",
-    "build": "npm run build --workspace=@datapro/web && npm run build --workspace=@datapro/server",
+    "dev:server": "npm run build:packages && npm run dev --workspace=@datapro/server",
+    "dev:all": "npm run dev",
+    "build": "npm run build:packages && npm run build --workspace=@datapro/web && npm run build --workspace=@datapro/server",
+    "build:packages": "npm run build --workspace=@datapro/contracts && npm run build --workspace=@datapro/security && npm run build --workspace=@datapro/adapter-sqlite && npm run build --workspace=@datapro/adapter-mysql && npm run build --workspace=@datapro/adapter-postgresql && npm run build --workspace=@datapro/adapter-mongodb && npm run build --workspace=@datapro/adapter-redis",
+    "build:security": "npm run build --workspace=@datapro/security",
     "build:web": "npm run build --workspace=@datapro/web",
-    "build:server": "npm run build --workspace=@datapro/server",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build:server": "npm run build:packages && npm run build --workspace=@datapro/server",
+    "typecheck": "npm run build:packages && npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "vitest run --config configs/vitest/base.config.ts",
+    "generate:password": "npm run build --workspace=@datapro/security && tsx apps/server/src/cli/generatePassword.ts",
+    "generate-password": "npm run generate:password --",
+    "generate:secret": "npm run build --workspace=@datapro/security && tsx apps/server/src/cli/generatePassword.ts --secret-only",
     "preview": "npm run preview --workspace=@datapro/web"
   },
   "dependencies": {

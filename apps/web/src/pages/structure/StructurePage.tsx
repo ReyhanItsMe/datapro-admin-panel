@@ -1,28 +1,14 @@
-import { useMemo, useState } from 'react'
-import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from '@dnd-kit/core'
-import {
-  SortableContext,
-  arrayMove,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import {
   Columns3,
-  GripVertical,
+  Database,
   KeyRound,
   Link2,
   ListTree,
+  Pencil,
   Plus,
+  Server,
   Table2,
   Trash2,
 } from 'lucide-react'
@@ -34,461 +20,715 @@ import {
 } from '../../components/forms/CustomSelect'
 import { CustomSwitch } from '../../components/forms/CustomSwitch'
 import { CustomTabs } from '../../components/navigation/CustomTabs'
-import {
-  MOCK_TABLE_SCHEMAS,
-  type ColumnMeta,
-  type ForeignKeyMeta,
-  type IndexMeta,
-} from '../../features/database-explorer/mockMetadata'
+import { useConnectionStore } from '../../features/connection-manager/connectionStore'
 import { AppShell } from '../../layouts/AppShell'
+import { ROUTES } from '../../router/routes'
+import { ApiClientError } from '../../services/apiClient'
+import { explorerService, queryService } from '../../services/dataproService'
+import { useSidebarStore } from '../../stores/sidebarStore'
 import { useToastStore } from '../../stores/toastStore'
+import type { DatabaseTableEntryDto, TableMetadataDto } from '../../types/api'
+import { quoteSqlId } from '../../utils/sqlIdentifier'
 
 type StructureTab = 'columns' | 'indexes' | 'relations'
 
-interface EditableTableState {
-  id: string
-  tableName: string
-  database: string
-  columns: ColumnMeta[]
-  indexes: IndexMeta[]
-  foreignKeys: ForeignKeyMeta[]
-}
-
 const STRUCTURE_TABS = [
-  { id: 'columns', label: 'Kolom & Urutan', icon: Columns3 },
+  { id: 'columns', label: 'Kolom', icon: Columns3 },
   { id: 'indexes', label: 'Index', icon: ListTree },
   { id: 'relations', label: 'Relasi / FK', icon: Link2 },
 ] as const
 
 const DATA_TYPE_OPTIONS: SelectOption<string>[] = [
-  { value: 'varchar(120)', label: 'varchar(120)' },
-  { value: 'text', label: 'text' },
-  { value: 'int', label: 'int' },
-  { value: 'bigint', label: 'bigint' },
-  { value: 'boolean', label: 'boolean' },
-  { value: 'timestamptz', label: 'timestamptz' },
-  { value: 'uuid', label: 'uuid' },
+  { value: 'VARCHAR(255)', label: 'VARCHAR(255)' },
+  { value: 'TEXT', label: 'TEXT' },
+  { value: 'INTEGER', label: 'INTEGER' },
+  { value: 'REAL', label: 'REAL' },
+  { value: 'BLOB', label: 'BLOB' },
+  { value: 'NUMERIC', label: 'NUMERIC' },
 ]
-
-const KEY_OPTIONS: SelectOption<'NONE' | 'PK' | 'UK' | 'FK'>[] = [
-  { value: 'NONE', label: 'Tanpa Key' },
-  { value: 'PK', label: 'Primary Key (PK)' },
-  { value: 'UK', label: 'Unique Key (UK)' },
-  { value: 'FK', label: 'Foreign Key (FK)' },
-]
-
-interface SortableColumnRowProps {
-  column: ColumnMeta
-  onDelete: (name: string) => void
-}
-
-function SortableColumnRow({ column, onDelete }: SortableColumnRowProps) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: column.name })
-
-  const style = {
-    transform: CSS.Translate.toString(transform),
-    transition,
-  }
-
-  return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={`flex flex-col justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#171717] ${
-        isDragging ? 'z-20 opacity-75 shadow-md' : ''
-      }`}
-    >
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          aria-label={`Geser kolom ${column.name}`}
-          className="cursor-grab touch-none rounded p-1 text-neutral-400 hover:text-neutral-700 active:cursor-grabbing dark:text-neutral-500 dark:hover:text-neutral-200"
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical className="h-4 w-4" />
-        </button>
-
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
-              {column.name}
-            </span>
-            <span className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-neutral-700 dark:border-neutral-700 dark:bg-[#121212] dark:text-neutral-300">
-              {column.dataType}
-            </span>
-            {column.key ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-neutral-950 px-1.5 py-0.5 text-[10px] font-semibold text-white dark:bg-white dark:text-neutral-950">
-                <KeyRound className="h-2.5 w-2.5" />
-                {column.key}
-              </span>
-            ) : null}
-            <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
-              {column.nullable ? 'NULL' : 'NOT NULL'}
-            </span>
-          </div>
-          <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-            Default: <span className="font-mono">{column.defaultValue}</span>
-            {column.comment ? ` · ${column.comment}` : ''}
-          </p>
-        </div>
-      </div>
-
-      <button
-        type="button"
-        onClick={() => onDelete(column.name)}
-        aria-label={`Hapus kolom ${column.name}`}
-        className="w-fit rounded-lg p-2 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-      </button>
-    </div>
-  )
-}
 
 export function StructurePage() {
   const pushToast = useToastStore((state) => state.pushToast)
-
-  const [tables, setTables] = useState<EditableTableState[]>(() =>
-    MOCK_TABLE_SCHEMAS.map((s) => ({
-      id: s.id,
-      tableName: s.tableName,
-      database: s.database,
-      columns: [...s.columns],
-      indexes: [...s.indexes],
-      foreignKeys: [...s.foreignKeys],
-    })),
+  const connections = useConnectionStore((state) => state.connections)
+  const loadConnections = useConnectionStore((state) => state.loadConnections)
+  const selectedConnectionId = useSidebarStore(
+    (state) => state.selectedConnectionId,
   )
-  const [activeTableId, setActiveTableId] = useState<string>('users')
+  const selectedDatabaseName = useSidebarStore(
+    (state) => state.selectedDatabaseName,
+  )
+  const selectedTableName = useSidebarStore((state) => state.selectedTableName)
+  const databasesByConnection = useSidebarStore(
+    (state) => state.databasesByConnection,
+  )
+  const tablesByDatabase = useSidebarStore((state) => state.tablesByDatabase)
+
+  const connectedConnections = useMemo(
+    () => connections.filter((c) => c.status === 'connected'),
+    [connections],
+  )
+
+  const [manualConnId, setManualConnId] = useState('')
+  const activeConnId = useMemo(() => {
+    if (
+      manualConnId &&
+      connectedConnections.some((c) => c.id === manualConnId)
+    ) {
+      return manualConnId
+    }
+    if (
+      selectedConnectionId &&
+      connectedConnections.some((c) => c.id === selectedConnectionId)
+    ) {
+      return selectedConnectionId
+    }
+    return connectedConnections[0]?.id ?? ''
+  }, [manualConnId, selectedConnectionId, connectedConnections])
+
+  const activeEngine = connectedConnections.find(
+    (c) => c.id === activeConnId,
+  )?.engine
+
+  const [databasesState, setDatabasesState] = useState<string[]>([])
+  const databases = useMemo(() => {
+    if (!activeConnId) return []
+    const cached = databasesByConnection[activeConnId]
+    return cached && cached.length > 0 ? cached : databasesState
+  }, [activeConnId, databasesByConnection, databasesState])
+
+  const [manualDatabase, setManualDatabase] = useState('')
+  const activeDatabase = useMemo(() => {
+    if (manualDatabase && databases.includes(manualDatabase)) {
+      return manualDatabase
+    }
+    if (selectedDatabaseName && databases.includes(selectedDatabaseName)) {
+      return selectedDatabaseName
+    }
+    return databases[0] ?? ''
+  }, [manualDatabase, selectedDatabaseName, databases])
+
+  const [tablesState, setTablesState] = useState<DatabaseTableEntryDto[]>([])
+  const tables = useMemo(() => {
+    if (!activeConnId) return []
+    if (activeDatabase) {
+      return tablesByDatabase[`${activeConnId}::${activeDatabase}`] ?? tablesState
+    }
+    return tablesState
+  }, [activeConnId, activeDatabase, tablesByDatabase, tablesState])
+  const [manualTableName, setManualTableName] = useState('')
+  const activeTableName = useMemo(() => {
+    if (manualTableName && tables.some((t) => t.name === manualTableName)) {
+      return manualTableName
+    }
+    if (selectedTableName && tables.some((t) => t.name === selectedTableName)) {
+      return selectedTableName
+    }
+    return tables[0]?.name ?? ''
+  }, [manualTableName, selectedTableName, tables])
+
+  const [metadataState, setMetadataState] = useState<TableMetadataDto | null>(
+    null,
+  )
+  const metadata = activeConnId && activeTableName ? metadataState : null
   const [activeTab, setActiveTab] = useState<StructureTab>('columns')
 
-  const [addColumnOpen, setAddColumnOpen] = useState(false)
+  // Add Column modal
+  const [addModalOpen, setAddModalOpen] = useState(false)
   const [newColName, setNewColName] = useState('')
-  const [newColType, setNewColType] = useState('varchar(120)')
-  const [newColKey, setNewColKey] = useState<'NONE' | 'PK' | 'UK' | 'FK'>('NONE')
+  const [newColType, setNewColType] = useState('VARCHAR(255)')
   const [newColNullable, setNewColNullable] = useState(true)
-  const [newColDefault, setNewColDefault] = useState('-')
+  const [newColDefault, setNewColDefault] = useState('')
+  const [savingCol, setSavingCol] = useState(false)
 
-  const [createTableOpen, setCreateTableOpen] = useState(false)
-  const [newTableName, setNewTableName] = useState('')
-  const [newTableDb, setNewTableDb] = useState('datapro_core')
+  // Rename Column modal
+  const [renameTarget, setRenameTarget] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renamingCol, setRenamingCol] = useState(false)
 
+  // Drop Column confirm
+  const [dropColTarget, setDropColTarget] = useState<string | null>(null)
+
+  // Create Index modal
+  const [indexModalOpen, setIndexModalOpen] = useState(false)
+  const [newIndexName, setNewIndexName] = useState('')
+  const [newIndexCols, setNewIndexCols] = useState('')
+  const [newIndexUnique, setNewIndexUnique] = useState(false)
+  const [savingIndex, setSavingIndex] = useState(false)
+
+  // Drop Index & Drop Table confirms
+  const [dropIndexTarget, setDropIndexTarget] = useState<string | null>(null)
   const [dropTableConfirm, setDropTableConfirm] = useState(false)
-  const [dropColName, setDropColName] = useState<string | null>(null)
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  )
+  useEffect(() => {
+    void loadConnections()
+  }, [loadConnections])
 
-  const activeTable = useMemo(
-    () => tables.find((t) => t.id === activeTableId) ?? tables[0],
-    [tables, activeTableId],
+  useEffect(() => {
+    if (!activeConnId) return
+    let cancelled = false
+    explorerService
+      .getDatabases(activeConnId)
+      .then((dbs) => {
+        if (!cancelled) setDatabasesState(dbs)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId])
+
+  useEffect(() => {
+    if (!activeConnId) return
+    let cancelled = false
+    explorerService
+      .getTables(activeConnId, activeDatabase || undefined)
+      .then((list) => {
+        if (!cancelled) setTablesState(list)
+      })
+      .catch(() => {
+        if (!cancelled) setTablesState([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId, activeDatabase])
+
+  const reloadMeta = async (connId: string, tableName: string) => {
+    if (!connId || !tableName) {
+      setMetadataState(null)
+      return
+    }
+    try {
+      const meta = await explorerService.getTableMetadata(
+        connId,
+        tableName,
+        activeDatabase || undefined,
+      )
+      setMetadataState(meta)
+    } catch {
+      setMetadataState(null)
+    }
+  }
+
+  useEffect(() => {
+    if (!activeConnId || !activeTableName) return
+    let cancelled = false
+    explorerService
+      .getTableMetadata(
+        activeConnId,
+        activeTableName,
+        activeDatabase || undefined,
+      )
+      .then((meta) => {
+        if (!cancelled) setMetadataState(meta)
+      })
+      .catch(() => {
+        if (!cancelled) setMetadataState(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId, activeTableName, activeDatabase])
+
+  const connOptions: SelectOption<string>[] = useMemo(
+    () =>
+      connectedConnections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        description: `${c.engine.toUpperCase()} · ${c.database}`,
+        icon: Server,
+      })),
+    [connectedConnections],
   )
 
   const tableOptions: SelectOption<string>[] = useMemo(
     () =>
       tables.map((t) => ({
-        value: t.id,
-        label: `${t.database}.${t.tableName}`,
-        description: `${t.columns.length} kolom`,
+        value: t.name,
+        label: t.name,
+        description: t.type,
         icon: Table2,
       })),
     [tables],
   )
 
-  const handleColumnDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event
-    if (!over || active.id === over.id || !activeTable) return
+  const dbOptions: SelectOption<string>[] = useMemo(
+    () =>
+      databases.map((db) => ({
+        value: db,
+        label: db,
+        icon: Database,
+      })),
+    [databases],
+  )
 
-    setTables((prev) =>
-      prev.map((tbl) => {
-        if (tbl.id !== activeTable.id) return tbl
-        const oldIdx = tbl.columns.findIndex((c) => c.name === active.id)
-        const newIdx = tbl.columns.findIndex((c) => c.name === over.id)
-        if (oldIdx < 0 || newIdx < 0) return tbl
-        return { ...tbl, columns: arrayMove(tbl.columns, oldIdx, newIdx) }
-      }),
-    )
-    pushToast({ title: 'Urutan kolom diperbarui', variant: 'info' })
-  }
-
-  const handleAddColumn = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleAddColumn = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const cleaned = newColName.trim()
-    if (!cleaned || !activeTable) return
+    if (!activeConnId || !activeTableName) return
 
-    if (activeTable.columns.some((c) => c.name === cleaned)) {
-      pushToast({ title: 'Nama kolom sudah ada', variant: 'error' })
+    const cleanName = newColName.trim().replace(/[^a-zA-Z0-9_]/g, '')
+    if (!cleanName) {
+      pushToast({ title: 'Nama kolom tidak valid', variant: 'error' })
       return
     }
 
-    setTables((prev) =>
-      prev.map((tbl) =>
-        tbl.id === activeTable.id
-          ? {
-              ...tbl,
-              columns: [
-                ...tbl.columns,
-                {
-                  name: cleaned,
-                  dataType: newColType,
-                  nullable: newColNullable,
-                  defaultValue: newColDefault || '-',
-                  key: newColKey === 'NONE' ? null : newColKey,
-                  comment: 'Kolom baru',
-                },
-              ],
-            }
-          : tbl,
-      ),
-    )
-    setNewColName('')
-    setAddColumnOpen(false)
-    pushToast({
-      title: `Kolom "${cleaned}" ditambahkan`,
-      variant: 'success',
-    })
-  }
+    const isMysqlFamily =
+      activeEngine === 'mysql' || activeEngine === 'mariadb'
+    const canHaveDefault =
+      !isMysqlFamily || (newColType !== 'TEXT' && newColType !== 'BLOB')
 
-  const handleCreateTable = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const cleaned = newTableName.trim().toLowerCase().replace(/\s+/g, '_')
-    if (!cleaned) return
+    const defaultPart = newColDefault.trim()
+      ? ` DEFAULT '${newColDefault.trim().replace(/'/g, "''")}'`
+      : newColNullable || !canHaveDefault
+        ? ''
+        : " DEFAULT ''"
+    const nullPart = newColNullable ? '' : ' NOT NULL'
+    const sqlStmt = `ALTER TABLE ${quoteSqlId(activeTableName, activeEngine)} ADD COLUMN ${quoteSqlId(cleanName, activeEngine)} ${newColType}${nullPart}${defaultPart};`
 
-    const id = `tbl-${Date.now()}`
-    setTables((prev) => [
-      ...prev,
-      {
-        id,
-        tableName: cleaned,
-        database: newTableDb.trim() || 'datapro_core',
-        columns: [
-          {
-            name: 'id',
-            dataType: 'uuid',
-            nullable: false,
-            defaultValue: 'gen_random_uuid()',
-            key: 'PK',
-            comment: 'Primary key',
-          },
-          {
-            name: 'created_at',
-            dataType: 'timestamptz',
-            nullable: false,
-            defaultValue: 'now()',
-            key: null,
-            comment: 'Timestamp',
-          },
-        ],
-        indexes: [
-          {
-            name: `${cleaned}_pkey`,
-            columns: 'id',
-            type: 'UNIQUE',
-            unique: true,
-          },
-        ],
-        foreignKeys: [],
-      },
-    ])
-    setActiveTableId(id)
-    setNewTableName('')
-    setCreateTableOpen(false)
-    pushToast({ title: `Tabel "${cleaned}" dibuat`, variant: 'success' })
-  }
-
-  const handleDropTable = () => {
-    if (!activeTable || tables.length <= 1) {
+    setSavingCol(true)
+    try {
+      await queryService.execute(activeConnId, {
+        query: sqlStmt,
+        database: activeDatabase || undefined,
+      })
+      await reloadMeta(activeConnId, activeTableName)
       pushToast({
-        title: 'Sisakan minimal satu tabel di workspace',
+        title: `Kolom "${cleanName}" ditambahkan`,
+        description: sqlStmt,
+        variant: 'success',
+      })
+      setNewColName('')
+      setNewColDefault('')
+      setAddModalOpen(false)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menambah kolom',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Periksa tipe dan nilai default kolom.',
+        variant: 'error',
+      })
+    } finally {
+      setSavingCol(false)
+    }
+  }
+
+  const handleRenameColumn = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault()
+    if (!activeConnId || !activeTableName || !renameTarget) return
+    const cleanNew = renameValue.trim().replace(/[^a-zA-Z0-9_]/g, '')
+    if (!cleanNew) {
+      pushToast({ title: 'Nama kolom baru tidak valid', variant: 'error' })
+      return
+    }
+
+    const sqlStmt = `ALTER TABLE ${quoteSqlId(activeTableName, activeEngine)} RENAME COLUMN ${quoteSqlId(renameTarget, activeEngine)} TO ${quoteSqlId(cleanNew, activeEngine)};`
+    setRenamingCol(true)
+    try {
+      await queryService.execute(activeConnId, {
+        query: sqlStmt,
+        database: activeDatabase || undefined,
+      })
+      await reloadMeta(activeConnId, activeTableName)
+      pushToast({
+        title: `Kolom "${renameTarget}" diubah ke "${cleanNew}"`,
+        variant: 'success',
+      })
+      setRenameTarget(null)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal mengubah nama kolom',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi gagal.',
+        variant: 'error',
+      })
+    } finally {
+      setRenamingCol(false)
+    }
+  }
+
+  const handleDropColumn = async () => {
+    if (!activeConnId || !activeTableName || !dropColTarget) return
+    const sqlStmt = `ALTER TABLE ${quoteSqlId(activeTableName, activeEngine)} DROP COLUMN ${quoteSqlId(dropColTarget, activeEngine)};`
+    try {
+      await queryService.execute(activeConnId, {
+        query: sqlStmt,
+        database: activeDatabase || undefined,
+      })
+      await reloadMeta(activeConnId, activeTableName)
+      pushToast({
+        title: `Kolom "${dropColTarget}" dihapus`,
+        variant: 'info',
+      })
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menghapus kolom',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi ditolak.',
+        variant: 'error',
+      })
+    } finally {
+      setDropColTarget(null)
+    }
+  }
+
+  const handleCreateIndex = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!activeConnId || !activeTableName) return
+    const cleanIdx = newIndexName.trim().replace(/[^a-zA-Z0-9_]/g, '')
+    const cols = newIndexCols
+      .split(',')
+      .map((c) => c.trim().replace(/[^a-zA-Z0-9_]/g, ''))
+      .filter(Boolean)
+    if (!cleanIdx || cols.length === 0) {
+      pushToast({
+        title: 'Nama index dan minimal satu kolom wajib diisi',
         variant: 'error',
       })
       return
     }
-    const next = tables.filter((t) => t.id !== activeTable.id)
-    setTables(next)
-    setActiveTableId(next[0].id)
-    pushToast({
-      title: `Tabel "${activeTable.tableName}" dihapus`,
-      variant: 'info',
-    })
+
+    const colList = cols.map((c) => quoteSqlId(c, activeEngine)).join(', ')
+    const uniqueKw = newIndexUnique ? 'UNIQUE ' : ''
+    const sqlStmt = `CREATE ${uniqueKw}INDEX ${quoteSqlId(cleanIdx, activeEngine)} ON ${quoteSqlId(activeTableName, activeEngine)} (${colList});`
+
+    setSavingIndex(true)
+    try {
+      await queryService.execute(activeConnId, {
+        query: sqlStmt,
+        database: activeDatabase || undefined,
+      })
+      await reloadMeta(activeConnId, activeTableName)
+      pushToast({ title: `Index "${cleanIdx}" dibuat`, variant: 'success' })
+      setNewIndexName('')
+      setNewIndexCols('')
+      setIndexModalOpen(false)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal membuat index',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi gagal.',
+        variant: 'error',
+      })
+    } finally {
+      setSavingIndex(false)
+    }
   }
 
-  const handleDropColumn = (colName: string) => {
-    if (!activeTable) return
-    setTables((prev) =>
-      prev.map((tbl) =>
-        tbl.id === activeTable.id
-          ? {
-              ...tbl,
-              columns: tbl.columns.filter((c) => c.name !== colName),
-            }
-          : tbl,
-      ),
-    )
-    pushToast({ title: `Kolom "${colName}" dihapus`, variant: 'info' })
+  const handleDropIndex = async () => {
+    if (!activeConnId || !activeTableName || !dropIndexTarget) return
+    const isMysqlFamily =
+      activeEngine === 'mysql' || activeEngine === 'mariadb'
+    const sqlStmt = isMysqlFamily
+      ? `DROP INDEX ${quoteSqlId(dropIndexTarget, activeEngine)} ON ${quoteSqlId(activeTableName, activeEngine)};`
+      : `DROP INDEX ${quoteSqlId(dropIndexTarget, activeEngine)};`
+    try {
+      await queryService.execute(activeConnId, {
+        query: sqlStmt,
+        database: activeDatabase || undefined,
+      })
+      await reloadMeta(activeConnId, activeTableName)
+      pushToast({
+        title: `Index "${dropIndexTarget}" dihapus`,
+        variant: 'info',
+      })
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menghapus index',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi gagal.',
+        variant: 'error',
+      })
+    } finally {
+      setDropIndexTarget(null)
+    }
   }
+
+  const handleDropTable = async () => {
+    if (!activeConnId || !activeTableName) return
+    const sqlStmt = `DROP TABLE ${quoteSqlId(activeTableName, activeEngine)};`
+    try {
+      await queryService.execute(activeConnId, {
+        query: sqlStmt,
+        database: activeDatabase || undefined,
+      })
+      pushToast({
+        title: `Tabel "${activeTableName}" dihapus`,
+        variant: 'info',
+      })
+      const refreshed = await explorerService.getTables(
+        activeConnId,
+        activeDatabase || undefined,
+      )
+      setTablesState(refreshed)
+      setManualTableName('')
+      setMetadataState(null)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menghapus tabel',
+        description:
+          error instanceof ApiClientError ? error.message : 'Operasi ditolak.',
+        variant: 'error',
+      })
+    } finally {
+      setDropTableConfirm(false)
+    }
+  }
+
+  const isSqlEngine =
+    activeEngine !== 'mongodb' && activeEngine !== 'redis'
 
   return (
-    <AppShell title="Structure Manager">
-      <section className="flex flex-col justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <CustomSelect
-            value={activeTable?.id ?? ''}
-            onChange={setActiveTableId}
-            options={tableOptions}
-            className="sm:w-72"
-          />
-          <span className="text-xs text-neutral-500 dark:text-neutral-400">
-            Alter struktur, tambah kolom, dan atur ulang posisi kolom.
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setCreateTableOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-800"
+    <AppShell title="Structure & Schema">
+      {connectedConnections.length === 0 ? (
+        <section className="rounded-xl border border-neutral-200 bg-white p-10 text-center dark:border-neutral-800 dark:bg-[#121212]">
+          <Database className="mx-auto h-8 w-8 text-neutral-400 dark:text-neutral-500" />
+          <p className="mt-3 text-sm font-medium text-neutral-950 dark:text-white">
+            Belum ada koneksi database yang terhubung
+          </p>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            Hubungkan database di halaman Connections untuk mengelola struktur
+            tabel & index.
+          </p>
+          <Link
+            to={ROUTES.CONNECTIONS}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
           >
-            <Plus className="h-3.5 w-3.5" />
-            Buat Tabel
-          </button>
+            Buka Connections
+          </Link>
+        </section>
+      ) : (
+        <>
+          <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-[#121212]">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+              <CustomSelect
+                value={activeConnId}
+                onChange={(val) => {
+                  setManualConnId(val)
+                  setManualDatabase('')
+                  setManualTableName('')
+                }}
+                options={connOptions}
+                className="w-full min-w-[160px] sm:w-52"
+              />
+              {databases.length > 1 ? (
+                <CustomSelect
+                  value={activeDatabase}
+                  onChange={(val) => {
+                    setManualDatabase(val)
+                    setManualTableName('')
+                  }}
+                  options={dbOptions}
+                  placeholder="Pilih database"
+                  className="w-full min-w-[150px] sm:w-44"
+                />
+              ) : null}
+              <CustomSelect
+                value={activeTableName}
+                onChange={setManualTableName}
+                options={tableOptions}
+                placeholder="Belum ada tabel"
+                className="w-full min-w-[160px] sm:w-52"
+              />
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setAddColumnOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Tambah Kolom
-          </button>
+            {isSqlEngine ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!activeTableName}
+                  onClick={() => setAddModalOpen(true)}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tambah Kolom
+                </button>
+                <button
+                  type="button"
+                  disabled={!activeTableName}
+                  onClick={() => setIndexModalOpen(true)}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                >
+                  <ListTree className="h-3.5 w-3.5" />
+                  Buat Index
+                </button>
+                <button
+                  type="button"
+                  disabled={!activeTableName}
+                  onClick={() => setDropTableConfirm(true)}
+                  className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Hapus Tabel
+                </button>
+              </div>
+            ) : null}
+          </section>
 
-          <button
-            type="button"
-            onClick={() => setDropTableConfirm(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Drop Tabel
-          </button>
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="border-b border-neutral-200 p-4 dark:border-neutral-800">
-          <CustomTabs
-            layoutId="structure-tabs"
-            items={STRUCTURE_TABS}
-            activeId={activeTab}
-            onChange={setActiveTab}
-          />
-        </div>
-
-        {activeTab === 'columns' && activeTable ? (
-          <div className="space-y-3 p-5">
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              Tarik ikon grip untuk mengubah urutan kolom pada tabel{' '}
-              <span className="font-mono font-semibold text-neutral-900 dark:text-white">
-                {activeTable.tableName}
-              </span>
-              .
-            </p>
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={handleColumnDragEnd}
-            >
-              <SortableContext
-                items={activeTable.columns.map((c) => c.name)}
-                strategy={verticalListSortingStrategy}
-              >
-                <div className="space-y-2">
-                  {activeTable.columns.map((col) => (
-                    <SortableColumnRow
-                      key={col.name}
-                      column={col}
-                      onDelete={setDropColName}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
-          </div>
-        ) : null}
-
-        {activeTab === 'indexes' && activeTable ? (
-          <div className="divide-y divide-neutral-200 p-5 dark:divide-neutral-800">
-            {activeTable.indexes.map((idx) => (
-              <div
-                key={idx.name}
-                className="flex items-center justify-between py-3 first:pt-0 last:pb-0"
-              >
-                <div>
-                  <p className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
-                    {idx.name}
-                  </p>
-                  <p className="mt-0.5 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                    Kolom: {idx.columns} · {idx.type}
-                  </p>
-                </div>
-                <span className="rounded border border-neutral-200 px-2 py-0.5 text-[10px] font-medium dark:border-neutral-800">
-                  {idx.unique ? 'UNIQUE' : 'NON-UNIQUE'}
+          {tables.length === 0 ? (
+            <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-400">
+              Database ini belum memiliki tabel.
+            </div>
+          ) : metadata ? (
+            <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
+              <div className="flex flex-col justify-between gap-3 border-b border-neutral-200 p-4 sm:flex-row sm:items-center dark:border-neutral-800">
+                <CustomTabs
+                  layoutId="structure-tabs"
+                  items={STRUCTURE_TABS}
+                  activeId={activeTab}
+                  onChange={setActiveTab}
+                />
+                <span className="text-xs text-neutral-500 dark:text-neutral-400">
+                  {metadata.columns.length} kolom · {metadata.indexes.length}{' '}
+                  index · {metadata.foreignKeys.length} relasi
                 </span>
               </div>
-            ))}
-          </div>
-        ) : null}
 
-        {activeTab === 'relations' && activeTable ? (
-          <div className="p-5">
-            {activeTable.foreignKeys.length === 0 ? (
-              <p className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
-                Belum ada foreign key constraint pada tabel ini.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {activeTable.foreignKeys.map((fk) => (
-                  <div
-                    key={fk.name}
-                    className="flex items-center justify-between rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 dark:border-neutral-800 dark:bg-[#171717]"
-                  >
-                    <div>
-                      <p className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
-                        {fk.name}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                        {fk.column} → {fk.referencesTable}.{fk.referencesColumn}
-                      </p>
+              {activeTab === 'columns' ? (
+                <div className="space-y-2.5 p-4">
+                  {metadata.columns.map((col) => (
+                    <div
+                      key={col.name}
+                      className="flex flex-col justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#171717]"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
+                          {col.name}
+                        </span>
+                        <span className="rounded border border-neutral-200 bg-white px-2 py-0.5 font-mono text-[10px] text-neutral-700 dark:border-neutral-700 dark:bg-[#121212] dark:text-neutral-300">
+                          {col.dataType}
+                        </span>
+                        {col.key ? (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-neutral-950 px-1.5 py-0.5 text-[10px] font-semibold text-white dark:bg-white dark:text-neutral-950">
+                            <KeyRound className="h-2.5 w-2.5" />
+                            {col.key}
+                          </span>
+                        ) : null}
+                        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {col.nullable ? 'NULL' : 'NOT NULL'} · Default:{' '}
+                          {col.defaultValue}
+                        </span>
+                      </div>
+
+                      {isSqlEngine ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenameTarget(col.name)
+                              setRenameValue(col.name)
+                            }}
+                            aria-label={`Ubah nama kolom ${col.name}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-neutral-200 px-2 py-1 text-[11px] font-medium text-neutral-600 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Ubah Nama
+                          </button>
+                          {col.key !== 'PK' ? (
+                            <button
+                              type="button"
+                              onClick={() => setDropColTarget(col.name)}
+                              aria-label={`Hapus kolom ${col.name}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2 py-1 text-[11px] font-medium text-red-600 transition hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/30"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Hapus
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
-                    <span className="rounded border border-neutral-200 px-2 py-0.5 font-mono text-[10px] dark:border-neutral-800">
-                      ON DELETE {fk.onDelete}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : null}
-      </section>
+                  ))}
+                </div>
+              ) : null}
 
-      {/* Modal Tambah Kolom */}
+              {activeTab === 'indexes' ? (
+                metadata.indexes.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                    Tidak ada index tambahan pada tabel ini.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                    {metadata.indexes.map((idx) => (
+                      <div
+                        key={idx.name}
+                        className="flex flex-col justify-between gap-2 px-5 py-4 sm:flex-row sm:items-center"
+                      >
+                        <div>
+                          <p className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
+                            {idx.name}
+                          </p>
+                          <p className="mt-0.5 font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                            Kolom: ({idx.columns}) · {idx.type}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="w-fit rounded border border-neutral-200 px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:border-neutral-800 dark:text-neutral-300">
+                            {idx.unique ? 'UNIQUE' : 'NON-UNIQUE'}
+                          </span>
+                          {isSqlEngine && idx.name !== 'PRIMARY' ? (
+                            <button
+                              type="button"
+                              onClick={() => setDropIndexTarget(idx.name)}
+                              aria-label={`Hapus index ${idx.name}`}
+                              className="rounded p-1.5 text-neutral-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : null}
+
+              {activeTab === 'relations' ? (
+                metadata.foreignKeys.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                    Tabel ini tidak memiliki Foreign Key.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                    {metadata.foreignKeys.map((fk) => (
+                      <div
+                        key={fk.name}
+                        className="flex flex-col justify-between gap-2 px-5 py-4 sm:flex-row sm:items-center"
+                      >
+                        <div>
+                          <p className="font-mono text-xs font-semibold text-neutral-950 dark:text-white">
+                            {fk.name}
+                          </p>
+                          <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                            <span className="font-mono">{fk.column}</span> →{' '}
+                            <span className="font-mono">
+                              {fk.referencesTable}.{fk.referencesColumn}
+                            </span>
+                          </p>
+                        </div>
+                        <span className="w-fit rounded border border-neutral-200 px-2.5 py-1 font-mono text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-300">
+                          ON DELETE {fk.onDelete}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : null}
+            </section>
+          ) : null}
+        </>
+      )}
+
       <CustomModal
-        open={addColumnOpen}
-        onClose={() => setAddColumnOpen(false)}
-        title="Tambah Kolom Baru"
-        description={`Target tabel: ${activeTable?.tableName ?? ''}`}
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        title={`Tambah Kolom ke ${activeTableName}`}
+        description="Menjalankan ALTER TABLE ADD COLUMN langsung ke database aktif."
       >
-        <form onSubmit={handleAddColumn} className="space-y-3.5">
+        <form onSubmit={handleAddColumn} className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
               Nama Kolom
@@ -498,35 +738,28 @@ export function StructurePage() {
               required
               value={newColName}
               onChange={(e) => setNewColName(e.target.value)}
-              placeholder="phone_number"
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
+              placeholder="misal: phone_number"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <CustomSelect
-              label="Tipe Data"
-              value={newColType}
-              onChange={setNewColType}
-              options={DATA_TYPE_OPTIONS}
-            />
-            <CustomSelect
-              label="Constraint Key"
-              value={newColKey}
-              onChange={setNewColKey}
-              options={KEY_OPTIONS}
-            />
-          </div>
+          <CustomSelect
+            label="Tipe Data"
+            value={newColType}
+            onChange={setNewColType}
+            options={DATA_TYPE_OPTIONS}
+          />
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-              Nilai Default
+              Default Value (opsional)
             </label>
             <input
               type="text"
               value={newColDefault}
               onChange={(e) => setNewColDefault(e.target.value)}
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
+              placeholder="kosongkan jika tidak ada"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
 
@@ -536,91 +769,156 @@ export function StructurePage() {
             label="Izinkan NULL"
           />
 
-          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3.5 dark:border-neutral-800">
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
             <button
               type="button"
-              onClick={() => setAddColumnOpen(false)}
+              onClick={() => setAddModalOpen(false)}
               className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+              disabled={savingCol}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
             >
-              Simpan Kolom
+              {savingCol ? 'Menyimpan...' : 'Tambah Kolom'}
             </button>
           </div>
         </form>
       </CustomModal>
 
-      {/* Modal Buat Tabel */}
       <CustomModal
-        open={createTableOpen}
-        onClose={() => setCreateTableOpen(false)}
-        title="Buat Tabel Baru"
+        open={Boolean(renameTarget)}
+        onClose={() => setRenameTarget(null)}
+        title={`Ubah Nama Kolom "${renameTarget ?? ''}"`}
+        description="Menjalankan ALTER TABLE RENAME COLUMN."
       >
-        <form onSubmit={handleCreateTable} className="space-y-3.5">
+        <form onSubmit={handleRenameColumn} className="space-y-4">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-              Nama Tabel
+              Nama Kolom Baru
             </label>
             <input
               type="text"
               required
-              value={newTableName}
-              onChange={(e) => setNewTableName(e.target.value)}
-              placeholder="invoices"
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
           </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-              Database
-            </label>
-            <input
-              type="text"
-              value={newTableDb}
-              onChange={(e) => setNewTableDb(e.target.value)}
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white"
-            />
-          </div>
-          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3.5 dark:border-neutral-800">
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
             <button
               type="button"
-              onClick={() => setCreateTableOpen(false)}
-              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              onClick={() => setRenameTarget(null)}
+              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:text-neutral-300"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+              disabled={renamingCol}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
             >
-              Buat Tabel
+              {renamingCol ? 'Menyimpan...' : 'Simpan Nama'}
+            </button>
+          </div>
+        </form>
+      </CustomModal>
+
+      <CustomModal
+        open={indexModalOpen}
+        onClose={() => setIndexModalOpen(false)}
+        title={`Buat Index pada ${activeTableName}`}
+        description="Menjalankan CREATE [UNIQUE] INDEX langsung."
+      >
+        <form onSubmit={handleCreateIndex} className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Nama Index
+            </label>
+            <input
+              type="text"
+              required
+              value={newIndexName}
+              onChange={(e) => setNewIndexName(e.target.value)}
+              placeholder={`idx_${activeTableName}_col`}
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
+              Kolom (pisahkan dengan koma)
+            </label>
+            <input
+              type="text"
+              required
+              value={newIndexCols}
+              onChange={(e) => setNewIndexCols(e.target.value)}
+              placeholder="email, created_at"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+            />
+          </div>
+          <CustomSwitch
+            checked={newIndexUnique}
+            onChange={setNewIndexUnique}
+            label="UNIQUE Index"
+          />
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+            <button
+              type="button"
+              onClick={() => setIndexModalOpen(false)}
+              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 dark:border-neutral-800 dark:text-neutral-300"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={savingIndex}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+            >
+              {savingIndex ? 'Membuat...' : 'Buat Index'}
             </button>
           </div>
         </form>
       </CustomModal>
 
       <ConfirmDialog
-        open={dropTableConfirm}
-        onClose={() => setDropTableConfirm(false)}
-        onConfirm={handleDropTable}
-        title="Drop Tabel"
-        description={`Yakin ingin menghapus tabel "${activeTable?.tableName ?? ''}" beserta seluruh kolom dan index-nya?`}
-        confirmLabel="Drop Tabel"
+        open={Boolean(dropColTarget)}
+        onClose={() => setDropColTarget(null)}
+        onConfirm={() => void handleDropColumn()}
+        title="Hapus Kolom Permanen?"
+        description={
+          dropColTarget
+            ? `Menjalankan ALTER TABLE ${activeTableName} DROP COLUMN ${dropColTarget}. Semua data pada kolom ini akan hilang.`
+            : ''
+        }
+        confirmLabel="Hapus Kolom"
+        destructive
       />
 
       <ConfirmDialog
-        open={Boolean(dropColName)}
-        onClose={() => setDropColName(null)}
-        onConfirm={() => {
-          if (dropColName) handleDropColumn(dropColName)
-        }}
-        title="Hapus Kolom"
-        description={`Hapus kolom "${dropColName ?? ''}" dari tabel ${activeTable?.tableName ?? ''}?`}
-        confirmLabel="Hapus Kolom"
+        open={Boolean(dropIndexTarget)}
+        onClose={() => setDropIndexTarget(null)}
+        onConfirm={() => void handleDropIndex()}
+        title="Hapus Index?"
+        description={
+          dropIndexTarget
+            ? `Index "${dropIndexTarget}" akan dihapus dari tabel "${activeTableName}".`
+            : ''
+        }
+        confirmLabel="Hapus Index"
+        destructive
+      />
+
+      <ConfirmDialog
+        open={dropTableConfirm}
+        onClose={() => setDropTableConfirm(false)}
+        onConfirm={() => void handleDropTable()}
+        title={`Hapus Tabel "${activeTableName}"?`}
+        description="Perintah DROP TABLE akan menghapus tabel beserta seluruh isinya secara permanen."
+        confirmLabel="Hapus Tabel"
+        destructive
       />
     </AppShell>
   )

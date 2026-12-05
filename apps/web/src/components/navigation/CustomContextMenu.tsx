@@ -35,7 +35,7 @@ export function CustomContextMenu({
   useEffect(() => {
     if (!open) return
 
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         onClose()
       }
@@ -50,12 +50,12 @@ export function CustomContextMenu({
 
     const handleScroll = () => onClose()
 
-    window.addEventListener('mousedown', handlePointerDown)
+    window.addEventListener('pointerdown', handlePointerDown)
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('scroll', handleScroll, true)
 
     return () => {
-      window.removeEventListener('mousedown', handlePointerDown)
+      window.removeEventListener('pointerdown', handlePointerDown)
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('scroll', handleScroll, true)
     }
@@ -86,7 +86,7 @@ export function CustomContextMenu({
           transition={{ duration: 0.12 }}
           style={{ left: clampedX, top: clampedY }}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-50 w-58 overflow-hidden rounded-xl border border-neutral-200 bg-white p-1.5 shadow-xl dark:border-neutral-800 dark:bg-[#141414]"
+          className="fixed z-50 max-h-[calc(100vh-16px)] w-58 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-1.5 shadow-xl dark:border-neutral-800 dark:bg-[#141414]"
         >
           {title ? (
             <div className="mb-1 truncate border-b border-neutral-200 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">

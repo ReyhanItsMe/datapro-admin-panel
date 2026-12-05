@@ -30,6 +30,7 @@ import {
   AlertCircle,
   ArrowDownUp,
   Clock,
+  Database,
   Download,
   GripVertical,
   History,
@@ -48,16 +49,19 @@ import {
 } from '../../components/forms/CustomSelect'
 import { CustomTabs } from '../../components/navigation/CustomTabs'
 import { useConnectionStore } from '../../features/connection-manager/connectionStore'
-import { MOCK_TABLE_SCHEMAS } from '../../features/database-explorer/mockMetadata'
+import {
+  useQueryWorkspaceStore,
+  type QueryTabItem,
+} from '../../features/query-workspace/queryWorkspaceStore'
 import { AppShell } from '../../layouts/AppShell'
+import { ApiClientError } from '../../services/apiClient'
+import { explorerService, queryService } from '../../services/dataproService'
+import { useSettingsStore } from '../../stores/settingsStore'
+import { useSidebarStore } from '../../stores/sidebarStore'
 import { selectResolvedTheme, useThemeStore } from '../../stores/themeStore'
 import { useToastStore } from '../../stores/toastStore'
-
-interface QueryTab {
-  id: string
-  title: string
-  sqlText: string
-}
+import type { DatabaseTableEntryDto } from '../../types/api'
+import { quoteSqlId } from '../../utils/sqlIdentifier'
 
 type ResultRow = Record<string, string | number | boolean | null>
 
@@ -65,37 +69,12 @@ interface QueryResultState {
   columns: string[]
   rows: ResultRow[]
   durationMs: number
+  affectedRows?: number
+  hasExecuted: boolean
   error?: string
 }
 
-interface QueryHistoryEntry {
-  id: string
-  connectionName: string
-  sqlText: string
-  durationMs: number
-  rowCount: number
-  executedAt: string
-  ok: boolean
-}
-
 type BottomPanelTab = 'results' | 'history'
-
-const PRESET_OPTIONS: SelectOption<string>[] = [
-  { value: 'users', label: 'Preset: SELECT users' },
-  { value: 'orders', label: 'Preset: SELECT orders' },
-  { value: 'connections', label: 'Preset: SELECT connections' },
-  { value: 'error', label: 'Preset: Simulasi Error SQL' },
-]
-
-const PRESET_SQL: Record<string, string> = {
-  users:
-    'SELECT id, username, email, role, is_active, created_at\nFROM users\nORDER BY created_at DESC\nLIMIT 25;',
-  orders:
-    "SELECT id, customer_name, package_name, total_idr, status\nFROM orders\nWHERE status = 'paid'\nORDER BY total_idr DESC;",
-  connections:
-    'SELECT id, label, adapter, host, ssl_enabled\nFROM connections;',
-  error: 'SELECT * FROM tabel_tidak_ditemukan WHERE invalid_syntax == 1;',
-}
 
 const BOTTOM_TABS = [
   { id: 'results', label: 'Hasil Query', icon: Table2 },
@@ -113,48 +92,8 @@ const resultColHelper = createColumnHelper<
   ResultRow
 >()
 
-function evaluateMockSql(queryText: string): QueryResultState {
-  const trimmed = queryText.trim()
-  const lower = trimmed.toLowerCase()
-
-  if (!trimmed) {
-    return {
-      columns: [],
-      rows: [],
-      durationMs: 0,
-      error: 'Editor query kosong. Masukkan perintah SQL terlebih dahulu.',
-    }
-  }
-
-  if (
-    lower.includes('tabel_tidak_ditemukan') ||
-    lower.includes('invalid_syntax')
-  ) {
-    return {
-      columns: [],
-      rows: [],
-      durationMs: 6,
-      error:
-        'ERROR 42P01: relation "tabel_tidak_ditemukan" does not exist near "invalid_syntax".',
-    }
-  }
-
-  const matchedSchema =
-    MOCK_TABLE_SCHEMAS.find((s) => lower.includes(s.tableName)) ??
-    MOCK_TABLE_SCHEMAS[0]
-
-  const rows = matchedSchema.sampleRows
-  const columns = rows.length > 0 ? Object.keys(rows[0]) : []
-
-  return {
-    columns,
-    rows,
-    durationMs: Math.floor(5 + Math.random() * 14),
-  }
-}
-
 interface SortableQueryTabProps {
-  tab: QueryTab
+  tab: QueryTabItem
   isActive: boolean
   canClose: boolean
   onSelect: (id: string) => void
@@ -228,47 +167,75 @@ function SortableQueryTab({
 
 export function QueryEditorPage() {
   const connections = useConnectionStore((state) => state.connections)
+  const loadConnections = useConnectionStore((state) => state.loadConnections)
+  const databasesByConnection = useSidebarStore(
+    (state) => state.databasesByConnection,
+  )
+  const tablesByDatabase = useSidebarStore((state) => state.tablesByDatabase)
+  const tablesByConnection = useSidebarStore(
+    (state) => state.tablesByConnection,
+  )
+  const selectedConnectionId = useSidebarStore(
+    (state) => state.selectedConnectionId,
+  )
+  const selectedDatabaseName = useSidebarStore(
+    (state) => state.selectedDatabaseName,
+  )
+
+  const maxResultRows = useSettingsStore(
+    (state) => state.settings.maxResultRows,
+  )
+  const confirmDestructiveSql = useSettingsStore(
+    (state) => state.settings.confirmDestructiveSql,
+  )
+
+  const tabs = useQueryWorkspaceStore((state) => state.tabs)
+  const activeTabId = useQueryWorkspaceStore((state) => state.activeTabId)
+  const history = useQueryWorkspaceStore((state) => state.history)
+  const setTabs = useQueryWorkspaceStore((state) => state.setTabs)
+  const setActiveTabId = useQueryWorkspaceStore(
+    (state) => state.setActiveTabId,
+  )
+  const addHistoryEntry = useQueryWorkspaceStore(
+    (state) => state.addHistoryEntry,
+  )
+  const clearHistory = useQueryWorkspaceStore((state) => state.clearHistory)
   const resolvedTheme = useThemeStore(selectResolvedTheme)
   const pushToast = useToastStore((state) => state.pushToast)
 
-  const [selectedConnId, setSelectedConnId] = useState<string>(
-    connections[0]?.id ?? 'conn-pg',
+  const connectedList = useMemo(
+    () => connections.filter((c) => c.status === 'connected'),
+    [connections],
   )
-  const [presetValue, setPresetValue] = useState<string>('users')
-  const [tabs, setTabs] = useState<QueryTab[]>([
-    {
-      id: 'tab-1',
-      title: 'Query 1',
-      sqlText: PRESET_SQL.users,
-    },
-    {
-      id: 'tab-2',
-      title: 'Orders Report',
-      sqlText: PRESET_SQL.orders,
-    },
-    {
-      id: 'tab-3',
-      title: 'Connections',
-      sqlText: PRESET_SQL.connections,
-    },
-  ])
-  const [activeTabId, setActiveTabId] = useState<string>('tab-1')
+
+  const [manualConnId, setManualConnId] = useState<string>('')
+  const selectedConnId = useMemo(() => {
+    if (manualConnId && connections.some((c) => c.id === manualConnId)) {
+      return manualConnId
+    }
+    if (
+      selectedConnectionId &&
+      connections.some((c) => c.id === selectedConnectionId)
+    ) {
+      return selectedConnectionId
+    }
+    return connectedList[0]?.id ?? connections[0]?.id ?? ''
+  }, [manualConnId, selectedConnectionId, connectedList, connections])
+
+  const [quickTableValue, setQuickTableValue] = useState<string>('')
   const [bottomTab, setBottomTab] = useState<BottomPanelTab>('results')
-  const [result, setResult] = useState<QueryResultState>(() =>
-    evaluateMockSql(PRESET_SQL.users),
-  )
-  const [history, setHistory] = useState<QueryHistoryEntry[]>([
-    {
-      id: 'hist-1',
-      connectionName: 'Local PostgreSQL',
-      sqlText: PRESET_SQL.users,
-      durationMs: 11,
-      rowCount: 6,
-      executedAt: 'Baru saja',
-      ok: true,
-    },
-  ])
+  const [running, setRunning] = useState(false)
+  const [result, setResult] = useState<QueryResultState>({
+    columns: [],
+    rows: [],
+    durationMs: 0,
+    hasExecuted: false,
+  })
   const [destructiveConfirmOpen, setDestructiveConfirmOpen] = useState(false)
+
+  useEffect(() => {
+    void loadConnections()
+  }, [loadConnections])
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -283,19 +250,152 @@ export function QueryEditorPage() {
   )
 
   const activeConnection = useMemo(
-    () => connections.find((c) => c.id === selectedConnId) ?? connections[0],
+    () => connections.find((c) => c.id === selectedConnId) ?? null,
     [connections, selectedConnId],
   )
+
+  const [databasesState, setDatabasesState] = useState<string[]>([])
+  const databases = useMemo(() => {
+    if (!activeConnection || activeConnection.status !== 'connected') return []
+    const cached = databasesByConnection[activeConnection.id]
+    return cached && cached.length > 0 ? cached : databasesState
+  }, [activeConnection, databasesByConnection, databasesState])
+
+  const [manualDatabase, setManualDatabase] = useState('')
+  const activeDatabase = useMemo(() => {
+    if (manualDatabase && databases.includes(manualDatabase)) {
+      return manualDatabase
+    }
+    if (selectedDatabaseName && databases.includes(selectedDatabaseName)) {
+      return selectedDatabaseName
+    }
+    return databases[0] ?? ''
+  }, [manualDatabase, selectedDatabaseName, databases])
+
+  const [fetchedTables, setFetchedTables] = useState<DatabaseTableEntryDto[]>([])
+  const [serverHistory, setServerHistory] = useState<
+    Array<{
+      id: string
+      connectionName: string
+      sqlText: string
+      durationMs: number
+      rowCount: number
+      executedAt: string
+      ok: boolean
+    }>
+  >([])
+
+  useEffect(() => {
+    let cancelled = false
+    queryService
+      .listGlobalHistory()
+      .then((list) => {
+        if (!cancelled) {
+          setServerHistory(
+            list.map((item) => ({
+              id: item.id,
+              connectionName: item.connectionName,
+              sqlText: item.sqlText,
+              durationMs: item.durationMs,
+              rowCount: item.rowCount,
+              executedAt: new Date(item.executedAt).toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              }),
+              ok: item.ok,
+            })),
+          )
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!activeConnection || activeConnection.status !== 'connected') return
+    let cancelled = false
+    explorerService
+      .getDatabases(activeConnection.id)
+      .then((dbs) => {
+        if (!cancelled) setDatabasesState(dbs)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnection])
+
+  useEffect(() => {
+    if (!activeConnection || activeConnection.status !== 'connected') return
+    let cancelled = false
+    explorerService
+      .getTables(activeConnection.id, activeDatabase || undefined)
+      .then((tbls) => {
+        if (!cancelled) setFetchedTables(tbls)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnection, activeDatabase])
 
   const connectionOptions: SelectOption<string>[] = useMemo(
     () =>
       connections.map((c) => ({
         value: c.id,
         label: c.name,
-        description: `${c.engine.toUpperCase()} · ${c.database}`,
+        description: `${c.engine.toUpperCase()} · ${c.status === 'connected' ? 'Terhubung' : 'Terputus'}`,
         icon: Server,
       })),
     [connections],
+  )
+
+  const dbOptions: SelectOption<string>[] = useMemo(
+    () =>
+      databases.map((db) => ({
+        value: db,
+        label: db,
+        icon: Database,
+      })),
+    [databases],
+  )
+
+  const activeTables = useMemo(() => {
+    if (!activeConnection) return []
+    if (activeDatabase) {
+      return (
+        tablesByDatabase[`${activeConnection.id}::${activeDatabase}`] ??
+        fetchedTables
+      )
+    }
+    return tablesByConnection[activeConnection.id] ?? fetchedTables
+  }, [
+    activeConnection,
+    activeDatabase,
+    fetchedTables,
+    tablesByConnection,
+    tablesByDatabase,
+  ])
+
+  const quickTableOptions: SelectOption<string>[] = useMemo(
+    () =>
+      activeTables.map((t) => ({
+        value: t.name,
+        label:
+          activeConnection?.engine === 'mongodb'
+            ? `find("${t.name}")`
+            : activeConnection?.engine === 'redis'
+              ? t.name === 'all_keys'
+                ? 'KEYS *'
+                : `GET "${t.name}"`
+              : `SELECT * FROM ${t.name}`,
+        description: t.type,
+        icon: Table2,
+      })),
+    [activeConnection?.engine, activeTables],
   )
 
   const sqlExtension = useMemo(() => {
@@ -308,21 +408,24 @@ export function QueryEditorPage() {
           : PostgreSQL
 
     const schemaMap: Record<string, string[]> = {}
-    for (const table of MOCK_TABLE_SCHEMAS) {
-      schemaMap[table.tableName] = table.columns.map((c) => c.name)
+    for (const tbl of activeTables) {
+      schemaMap[tbl.name] = []
     }
 
     return sql({ dialect, schema: schemaMap })
-  }, [activeConnection?.engine])
+  }, [activeConnection?.engine, activeTables])
 
   const resultColumns = useMemo(
     () =>
       resultColHelper.columns(
         result.columns.map((colName) =>
-          resultColHelper.accessor((row) => String(row[colName] ?? 'NULL'), {
-            id: colName,
-            header: colName,
-          }),
+          resultColHelper.accessor(
+            (row) => (row[colName] === null ? 'NULL' : String(row[colName])),
+            {
+              id: colName,
+              header: colName,
+            },
+          ),
         ),
       ),
     [result.columns],
@@ -342,50 +445,151 @@ export function QueryEditorPage() {
     )
   }
 
-  const executeQueryNow = (sqlText: string) => {
-    const nextResult = evaluateMockSql(sqlText)
-    setResult(nextResult)
-    setBottomTab('results')
+  const executeQueryNow = async (sqlText: string) => {
+    if (!activeConnection) {
+      setResult({
+        columns: [],
+        rows: [],
+        durationMs: 0,
+        hasExecuted: true,
+        error:
+          'Belum ada koneksi database. Tambahkan dan hubungkan koneksi di halaman Connections.',
+      })
+      setBottomTab('results')
+      return
+    }
 
-    setHistory((prev) => [
-      {
+    if (activeConnection.status !== 'connected') {
+      setResult({
+        columns: [],
+        rows: [],
+        durationMs: 0,
+        hasExecuted: true,
+        error: `Koneksi "${activeConnection.name}" belum terhubung. Klik "Hubungkan" di halaman Connections terlebih dahulu.`,
+      })
+      setBottomTab('results')
+      return
+    }
+
+    if (!sqlText.trim()) {
+      setResult({
+        columns: [],
+        rows: [],
+        durationMs: 0,
+        hasExecuted: true,
+        error: 'Editor query kosong. Masukkan perintah SQL terlebih dahulu.',
+      })
+      setBottomTab('results')
+      return
+    }
+
+    setRunning(true)
+    const startedAt = performance.now()
+    try {
+      const res = await queryService.execute(activeConnection.id, {
+        query: sqlText,
+        database: activeDatabase || undefined,
+        limit: maxResultRows,
+      })
+
+      setResult({
+        columns: res.columns,
+        rows: res.rows,
+        durationMs: res.durationMs,
+        affectedRows: res.affectedRows,
+        hasExecuted: true,
+      })
+      setBottomTab('results')
+
+      addHistoryEntry({
         id: `hist-${Date.now()}`,
-        connectionName: activeConnection?.name ?? 'Localhost',
+        connectionName: activeConnection.name,
         sqlText,
-        durationMs: nextResult.durationMs,
-        rowCount: nextResult.rows.length,
+        durationMs: res.durationMs,
+        rowCount: res.rowCount,
         executedAt: new Date().toLocaleTimeString('id-ID', {
           hour: '2-digit',
           minute: '2-digit',
           second: '2-digit',
         }),
-        ok: !nextResult.error,
-      },
-      ...prev.slice(0, 14),
-    ])
-
-    if (nextResult.error) {
-      pushToast({
-        title: 'Eksekusi query gagal',
-        description: nextResult.error,
-        variant: 'error',
+        ok: true,
       })
-    } else {
+
       pushToast({
         title: 'Query berhasil dieksekusi',
-        description: `${nextResult.rows.length} baris dimuat dalam ${nextResult.durationMs} ms.`,
+        description:
+          res.columns.length > 0
+            ? `${res.rowCount} baris dimuat dalam ${res.durationMs} ms.`
+            : `Selesai dalam ${res.durationMs} ms (${res.affectedRows ?? 0} baris terpengaruh).`,
         variant: 'success',
       })
+    } catch (error) {
+      const elapsed = Math.max(1, Math.round(performance.now() - startedAt))
+      const msg =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Gagal mengeksekusi query pada backend.'
+
+      setResult({
+        columns: [],
+        rows: [],
+        durationMs: elapsed,
+        hasExecuted: true,
+        error: msg,
+      })
+      setBottomTab('results')
+
+      addHistoryEntry({
+        id: `hist-${Date.now()}`,
+        connectionName: activeConnection.name,
+        sqlText,
+        durationMs: elapsed,
+        rowCount: 0,
+        executedAt: new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        }),
+        ok: false,
+      })
+
+      pushToast({
+        title: 'Eksekusi query gagal',
+        description: msg,
+        variant: 'error',
+      })
+    } finally {
+      setRunning(false)
+      void queryService
+        .listGlobalHistory()
+        .then((list) =>
+          setServerHistory(
+            list.map((item) => ({
+              id: item.id,
+              connectionName: item.connectionName,
+              sqlText: item.sqlText,
+              durationMs: item.durationMs,
+              rowCount: item.rowCount,
+              executedAt: new Date(item.executedAt).toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+              }),
+              ok: item.ok,
+            })),
+          ),
+        )
+        .catch(() => {})
     }
   }
 
   const handleRunClick = () => {
     const lower = activeTab.sqlText.toLowerCase()
-    if (/\b(drop|truncate|delete)\b/.test(lower)) {
+    if (confirmDestructiveSql && /\b(drop|truncate|delete)\b/.test(lower)) {
       setDestructiveConfirmOpen(true)
       return
     }
-    executeQueryNow(activeTab.sqlText)
+    void executeQueryNow(activeTab.sqlText)
   }
 
   const handleRunRef = useRef(handleRunClick)
@@ -412,7 +616,7 @@ export function QueryEditorPage() {
       {
         id: newId,
         title: `Query ${nextNumber}`,
-        sqlText: 'SELECT * FROM users LIMIT 10;',
+        sqlText: '',
       },
     ])
     setActiveTabId(newId)
@@ -485,28 +689,82 @@ export function QueryEditorPage() {
     })
   }
 
+  const mergedHistory = serverHistory.length > 0 ? serverHistory : history
+
+  const handleClearAllHistory = async () => {
+    clearHistory()
+    setServerHistory([])
+    try {
+      await queryService.clearGlobalHistory()
+    } catch {
+      // ignore error
+    }
+  }
+
   return (
     <AppShell title="Query Workspace">
       {/* Toolbar */}
-      <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
           <CustomSelect
             value={selectedConnId}
-            onChange={setSelectedConnId}
-            options={connectionOptions}
-            className="sm:w-56"
-          />
-          <CustomSelect
-            value={presetValue}
             onChange={(val) => {
-              setPresetValue(val)
-              if (PRESET_SQL[val]) {
-                updateActiveSql(PRESET_SQL[val])
-              }
+              setManualConnId(val)
+              setManualDatabase('')
+              setQuickTableValue('')
             }}
-            options={PRESET_OPTIONS}
-            className="sm:w-52"
+            options={connectionOptions}
+            placeholder="Belum ada koneksi"
+            className="w-full min-w-[160px] sm:w-56"
           />
+          {databases.length > 1 ? (
+            <CustomSelect
+              value={activeDatabase}
+              onChange={(val) => {
+                setManualDatabase(val)
+                setQuickTableValue('')
+              }}
+              options={dbOptions}
+              placeholder="Pilih database"
+              className="w-full min-w-[150px] sm:w-44"
+            />
+          ) : null}
+          {quickTableOptions.length > 0 ? (
+            <CustomSelect
+              value={quickTableValue}
+              onChange={(tableName) => {
+                setQuickTableValue(tableName)
+                if (activeConnection?.engine === 'mongodb') {
+                  updateActiveSql(
+                    JSON.stringify(
+                      { collection: tableName, action: 'find', limit: 25 },
+                      null,
+                      2,
+                    ),
+                  )
+                } else if (activeConnection?.engine === 'redis') {
+                  updateActiveSql(
+                    tableName === 'all_keys'
+                      ? 'KEYS *'
+                      : `GET "${tableName}"`,
+                  )
+                } else {
+                  updateActiveSql(
+                    `SELECT * FROM ${quoteSqlId(tableName, activeConnection?.engine)} LIMIT 25;`,
+                  )
+                }
+              }}
+              options={quickTableOptions}
+              placeholder={
+                activeConnection?.engine === 'mongodb'
+                  ? 'Sisipkan query collection...'
+                  : activeConnection?.engine === 'redis'
+                    ? 'Sisipkan perintah Redis...'
+                    : 'Sisipkan SELECT tabel...'
+              }
+              className="w-full min-w-[160px] sm:w-56"
+            />
+          ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -539,12 +797,13 @@ export function QueryEditorPage() {
 
           <button
             type="button"
+            disabled={running}
             onClick={handleRunClick}
             title="Jalankan query (Ctrl+Enter)"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
-            Jalankan
+            {running ? 'Menjalankan...' : 'Jalankan'}
             <kbd className="hidden rounded border border-neutral-700 px-1 py-0.5 font-mono text-[9px] text-neutral-300 sm:inline dark:border-neutral-300 dark:text-neutral-700">
               Ctrl+↵
             </kbd>
@@ -597,6 +856,7 @@ export function QueryEditorPage() {
                 value={activeTab.sqlText}
                 height={`${editorHeight}px`}
                 theme={resolvedTheme}
+                placeholder="-- Tulis perintah SQL di sini, lalu tekan Jalankan (Ctrl+Enter)"
                 extensions={[sqlExtension]}
                 onChange={(value) => updateActiveSql(value)}
               />
@@ -605,131 +865,154 @@ export function QueryEditorPage() {
         )}
         bottom={
           <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex flex-col justify-between gap-3 border-b border-neutral-200 p-4 sm:flex-row sm:items-center dark:border-neutral-800">
-          <CustomTabs
-            layoutId="query-bottom-tabs"
-            items={BOTTOM_TABS}
-            activeId={bottomTab}
-            onChange={setBottomTab}
-          />
+            <div className="flex flex-col justify-between gap-3 border-b border-neutral-200 p-4 sm:flex-row sm:items-center dark:border-neutral-800">
+              <CustomTabs
+                layoutId="query-bottom-tabs"
+                items={BOTTOM_TABS}
+                activeId={bottomTab}
+                onChange={setBottomTab}
+              />
 
-          <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
-            <span className="inline-flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5" />
-              {result.durationMs} ms
-            </span>
-            <span>{result.rows.length} baris</span>
-          </div>
-        </div>
-
-        {bottomTab === 'results' ? (
-          result.error ? (
-            <div className="p-5">
-              <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <div>
-                  <p className="font-semibold">Query Error</p>
-                  <p className="mt-1 font-mono">{result.error}</p>
-                </div>
+              <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
+                {bottomTab === 'history' && mergedHistory.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearAllHistory()}
+                    className="rounded border border-neutral-200 px-2 py-0.5 text-[11px] hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-800"
+                  >
+                    Bersihkan Riwayat
+                  </button>
+                ) : null}
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5" />
+                  {result.durationMs} ms
+                </span>
+                <span>{result.rows.length} baris</span>
               </div>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  {resultTable.getHeaderGroups().map((group) => (
-                    <tr
-                      key={group.id}
-                      className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
-                    >
-                      {group.headers.map((header) => (
-                        <th key={header.id} className="px-4 py-3">
-                          {header.isPlaceholder ? null : (
-                            <button
-                              type="button"
-                              onClick={header.column.getToggleSortingHandler()}
-                              className="inline-flex items-center gap-1.5 font-mono transition hover:text-neutral-950 dark:hover:text-white"
-                            >
-                              <resultTable.FlexRender header={header} />
-                              <ArrowDownUp className="h-3 w-3 opacity-60" />
-                            </button>
-                          )}
-                        </th>
-                      ))}
-                    </tr>
-                  ))}
-                </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {resultTable.getRowModel().rows.map((row) => (
-                    <tr
-                      key={row.id}
-                      className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
-                    >
-                      {row.getAllCells().map((cell) => (
-                        <td
-                          key={cell.id}
-                          className="px-4 py-3 font-mono text-xs text-neutral-700 dark:text-neutral-300"
-                        >
-                          <resultTable.FlexRender cell={cell} />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : (
-          <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-            {history.map((entry) => (
-              <div
-                key={entry.id}
-                className="flex flex-col justify-between gap-2 px-5 py-3.5 sm:flex-row sm:items-center"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    <span className="font-semibold text-neutral-800 dark:text-neutral-200">
-                      {entry.connectionName}
-                    </span>
-                    <span>· {entry.executedAt}</span>
-                    <span>· {entry.durationMs} ms</span>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                        entry.ok
-                          ? 'bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200'
-                          : 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
-                      }`}
-                    >
-                      {entry.ok ? `${entry.rowCount} rows` : 'Error'}
-                    </span>
+
+            {bottomTab === 'results' ? (
+              result.error ? (
+                <div className="p-5">
+                  <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <p className="font-semibold">Query Error</p>
+                      <p className="mt-1 font-mono">{result.error}</p>
+                    </div>
                   </div>
-                  <p className="mt-1 truncate font-mono text-xs text-neutral-700 dark:text-neutral-300">
-                    {entry.sqlText}
-                  </p>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateActiveSql(entry.sqlText)
-                    setBottomTab('results')
-                  }}
-                  className="w-fit shrink-0 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                >
-                  Muat
-                </button>
+              ) : !result.hasExecuted ? (
+                <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                  Belum ada query yang dijalankan. Pilih koneksi terhubung, tulis
+                  SQL, lalu tekan <span className="font-semibold">Jalankan</span>.
+                </div>
+              ) : result.columns.length === 0 ? (
+                <div className="p-6 text-center text-xs text-neutral-600 dark:text-neutral-300">
+                  Statement berhasil dijalankan ({result.affectedRows ?? 0} baris
+                  terpengaruh, {result.durationMs} ms).
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      {resultTable.getHeaderGroups().map((group) => (
+                        <tr
+                          key={group.id}
+                          className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
+                        >
+                          {group.headers.map((header) => (
+                            <th key={header.id} className="px-4 py-3">
+                              {header.isPlaceholder ? null : (
+                                <button
+                                  type="button"
+                                  onClick={header.column.getToggleSortingHandler()}
+                                  className="inline-flex items-center gap-1.5 font-mono transition hover:text-neutral-950 dark:hover:text-white"
+                                >
+                                  <resultTable.FlexRender header={header} />
+                                  <ArrowDownUp className="h-3 w-3 opacity-60" />
+                                </button>
+                              )}
+                            </th>
+                          ))}
+                        </tr>
+                      ))}
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                      {resultTable.getRowModel().rows.map((row) => (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
+                        >
+                          {row.getAllCells().map((cell) => (
+                            <td
+                              key={cell.id}
+                              className="px-4 py-3 font-mono text-xs text-neutral-700 dark:text-neutral-300"
+                            >
+                              <resultTable.FlexRender cell={cell} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : mergedHistory.length === 0 ? (
+              <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                Belum ada riwayat eksekusi query.
               </div>
-            ))}
-          </div>
-        )}
-      </section>
+            ) : (
+              <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                {mergedHistory.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="flex flex-col justify-between gap-2 px-5 py-3.5 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                          {entry.connectionName}
+                        </span>
+                        <span>· {entry.executedAt}</span>
+                        <span>· {entry.durationMs} ms</span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            entry.ok
+                              ? 'bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200'
+                              : 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+                          }`}
+                        >
+                          {entry.ok ? `${entry.rowCount} rows` : 'Error'}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate font-mono text-xs text-neutral-700 dark:text-neutral-300">
+                        {entry.sqlText}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateActiveSql(entry.sqlText)
+                        setBottomTab('results')
+                      }}
+                      className="w-fit shrink-0 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    >
+                      Muat
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         }
       />
 
       <ConfirmDialog
         open={destructiveConfirmOpen}
         onClose={() => setDestructiveConfirmOpen(false)}
-        onConfirm={() => executeQueryNow(activeTab.sqlText)}
+        onConfirm={() => void executeQueryNow(activeTab.sqlText)}
         title="Konfirmasi Operasi Destruktif"
         description="Query mengandung perintah DROP, TRUNCATE, atau DELETE. Pastikan query sudah diperiksa sebelum dijalankan."
         confirmLabel="Tetap Jalankan"

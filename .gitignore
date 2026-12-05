@@ -14,7 +14,9 @@ dist-ssr
 .tmp
 *.tsbuildinfo
 
-# Runtime storage (PRD Section 16: never commit runtime data or credentials)
+# Runtime storage & local secret config (never commit runtime data or credentials)
+datapro.config.json
+storage/*.json
 storage/*/*
 !storage/*/.gitkeep
 

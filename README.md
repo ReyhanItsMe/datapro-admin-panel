@@ -2,7 +2,7 @@
 
 Universal, local-first, cross-platform database administration platform.
 
-**Current Version:** `0.7.0`  
+**Current Version:** `0.17.0`  
 **Architecture:** Modular Monolith (npm Workspaces)
 
 ## Workspace Layout
@@ -22,6 +22,8 @@ Universal, local-first, cross-platform database administration platform.
 
 ## Quick Start
 
+> **Environment & Package List (`pkg`, `apt`, `brew`, `winget`, Docker):** Lihat [`docs/development/ENVIRONMENT.md`](./docs/development/ENVIRONMENT.md) untuk daftar paket lengkap per platform (Termux Android, Ubuntu/Debian, Fedora, Arch, macOS, Windows, dan Docker).
+
 ```bash
 npm install
 npm run dev
@@ -29,9 +31,12 @@ npm run dev
 
 ### Useful Scripts
 
-- `npm run dev` — Start the web frontend (`@datapro/web`)
-- `npm run dev:server` — Start the Fastify API server (`@datapro/server`)
-- `npm run build` — Build `@datapro/web` and `@datapro/server`
+- `npm run dev` — Start both the web frontend (`@datapro/web`) and Fastify API server (`@datapro/server`)
+- `npm run dev:web` — Start only the web frontend (`@datapro/web`)
+- `npm run dev:server` — Start only the Fastify API server (`@datapro/server`)
+- `npm run generate:password` — Generate encrypted `scrypt` password and update `datapro.config.json`
+- `npm run generate:secret` — Generate 64-character `blowfishSecret` and update `datapro.config.json`
+- `npm run build` — Build `@datapro/security`, `@datapro/web`, and `@datapro/server`
 - `npm run typecheck` — Run TypeScript typechecking across workspaces
 - `npm run lint` — Run ESLint across the repository
 - `npm run test` — Run Vitest test suite

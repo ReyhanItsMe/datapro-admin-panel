@@ -7,36 +7,37 @@ import {
   Archive,
   ArrowLeftRight,
   Blocks,
+  Columns2,
   Columns3,
   CornerDownLeft,
   Database,
-  FileJson,
   FolderTree,
   Info,
-  KeyRound,
   Keyboard,
   LayoutGrid,
   LogIn,
   Monitor,
   PanelLeft,
   PanelRight,
+  Rows2,
   Search,
   Server,
   Settings,
   Shield,
+  Square,
   Table2,
   TableProperties,
   Terminal,
   type LucideIcon,
 } from 'lucide-react'
-import { MOCK_DATABASE_TREE } from '../../features/database-explorer/mockDatabaseTree'
+import { useConnectionStore } from '../../features/connection-manager/connectionStore'
 import { useIsDesktop } from '../../hooks/useIsDesktop'
-import { ROUTES } from '../../router/routes'
+import { ROUTES, type AppRoutePath } from '../../router/routes'
+import { authService } from '../../services/dataproService'
+import { useAuthStore } from '../../stores/authStore'
 import { useCommandPaletteStore } from '../../stores/commandPaletteStore'
-import {
-  useSidebarStore,
-  type ActiveEngineKind,
-} from '../../stores/sidebarStore'
+import { useSidebarStore } from '../../stores/sidebarStore'
+import { useSplitViewStore } from '../../stores/splitViewStore'
 import { useThemeStore } from '../../stores/themeStore'
 
 interface CommandEntry {
@@ -61,8 +62,18 @@ export function CommandPalette() {
   const isDesktop = useIsDesktop()
   const toggleLeft = useSidebarStore((state) => state.toggleLeft)
   const toggleRight = useSidebarStore((state) => state.toggleRight)
+  const connections = useConnectionStore((state) => state.connections)
+  const tablesByConnection = useSidebarStore(
+    (state) => state.tablesByConnection,
+  )
   const selectDatabaseNode = useSidebarStore(
     (state) => state.selectDatabaseNode,
+  )
+  const splitMode = useSplitViewStore((state) => state.mode)
+  const activePane = useSplitViewStore((state) => state.activePane)
+  const setSplitMode = useSplitViewStore((state) => state.setMode)
+  const setSecondaryRoute = useSplitViewStore(
+    (state) => state.setSecondaryRoute,
   )
   const cyclePreference = useThemeStore((state) => state.cyclePreference)
 
@@ -85,6 +96,19 @@ export function CommandPalette() {
   }
 
   const allCommands = useMemo<CommandEntry[]>(() => {
+    const openRoute = (route: AppRoutePath) => {
+      if (
+        isDesktop &&
+        splitMode !== 'single' &&
+        activePane === 2 &&
+        route !== ROUTES.LOGIN
+      ) {
+        setSecondaryRoute(route)
+      } else {
+        void navigate({ to: route })
+      }
+    }
+
     const pages: CommandEntry[] = [
       {
         id: 'nav-dashboard',
@@ -93,7 +117,7 @@ export function CommandPalette() {
         subtitle: 'Ringkasan metrik, koneksi aktif, & aktivitas terbaru',
         icon: LayoutGrid,
         keywords: 'home overview statistik',
-        run: () => void navigate({ to: ROUTES.HOME }),
+        run: () => openRoute(ROUTES.HOME),
       },
       {
         id: 'nav-connections',
@@ -102,7 +126,7 @@ export function CommandPalette() {
         subtitle: 'Kelola profil koneksi PostgreSQL, MySQL, MariaDB, SQLite',
         icon: Server,
         keywords: 'koneksi server profil',
-        run: () => void navigate({ to: ROUTES.CONNECTIONS }),
+        run: () => openRoute(ROUTES.CONNECTIONS),
       },
       {
         id: 'nav-explorer',
@@ -111,7 +135,7 @@ export function CommandPalette() {
         subtitle: 'Inspeksi kolom, index, relasi FK, & DDL',
         icon: FolderTree,
         keywords: 'schema metadata ddl',
-        run: () => void navigate({ to: ROUTES.EXPLORER }),
+        run: () => openRoute(ROUTES.EXPLORER),
       },
       {
         id: 'nav-query',
@@ -120,7 +144,7 @@ export function CommandPalette() {
         subtitle: 'Editor SQL multi-tab CodeMirror & hasil query',
         icon: Terminal,
         keywords: 'sql editor console run',
-        run: () => void navigate({ to: ROUTES.QUERY_WORKSPACE }),
+        run: () => openRoute(ROUTES.QUERY_WORKSPACE),
       },
       {
         id: 'nav-data-browser',
@@ -129,7 +153,7 @@ export function CommandPalette() {
         subtitle: 'Jelajah record SQL, MongoDB Documents, & Redis Keys',
         icon: TableProperties,
         keywords: 'rows table nosql mongodb redis json',
-        run: () => void navigate({ to: ROUTES.DATA_BROWSER }),
+        run: () => openRoute(ROUTES.DATA_BROWSER),
       },
       {
         id: 'nav-structure',
@@ -138,7 +162,7 @@ export function CommandPalette() {
         subtitle: 'Buat tabel, ubah kolom drag-and-drop, index & FK',
         icon: Columns3,
         keywords: 'alter table schema kolom',
-        run: () => void navigate({ to: ROUTES.STRUCTURE }),
+        run: () => openRoute(ROUTES.STRUCTURE),
       },
       {
         id: 'nav-users',
@@ -147,7 +171,7 @@ export function CommandPalette() {
         subtitle: 'Kelola akun database dan matriks hak akses',
         icon: Shield,
         keywords: 'role grant privileges',
-        run: () => void navigate({ to: ROUTES.USERS }),
+        run: () => openRoute(ROUTES.USERS),
       },
       {
         id: 'nav-import-export',
@@ -156,7 +180,7 @@ export function CommandPalette() {
         subtitle: 'Ekspor & impor SQL, CSV, JSON, TSV',
         icon: ArrowLeftRight,
         keywords: 'dump csv json tsv sql',
-        run: () => void navigate({ to: ROUTES.IMPORT_EXPORT }),
+        run: () => openRoute(ROUTES.IMPORT_EXPORT),
       },
       {
         id: 'nav-backup',
@@ -165,7 +189,7 @@ export function CommandPalette() {
         subtitle: 'Snapshot database, checksum, & jadwal otomatis',
         icon: Archive,
         keywords: 'snapshot restore checksum',
-        run: () => void navigate({ to: ROUTES.BACKUP }),
+        run: () => openRoute(ROUTES.BACKUP),
       },
       {
         id: 'nav-monitoring',
@@ -174,7 +198,7 @@ export function CommandPalette() {
         subtitle: 'CPU, memori, sesi aktif, & log error',
         icon: Activity,
         keywords: 'metrics logs cpu session',
-        run: () => void navigate({ to: ROUTES.MONITORING }),
+        run: () => openRoute(ROUTES.MONITORING),
       },
       {
         id: 'nav-plugins',
@@ -183,7 +207,7 @@ export function CommandPalette() {
         subtitle: 'Ekstensi & permission adapter',
         icon: Blocks,
         keywords: 'addon extension',
-        run: () => void navigate({ to: ROUTES.PLUGINS }),
+        run: () => openRoute(ROUTES.PLUGINS),
       },
       {
         id: 'nav-settings',
@@ -192,7 +216,7 @@ export function CommandPalette() {
         subtitle: 'Tema device/dark/light, timeout, & keamanan',
         icon: Settings,
         keywords: 'theme dark light config',
-        run: () => void navigate({ to: ROUTES.SETTINGS }),
+        run: () => openRoute(ROUTES.SETTINGS),
       },
       {
         id: 'nav-about',
@@ -201,60 +225,83 @@ export function CommandPalette() {
         subtitle: 'Informasi versi, arsitektur, & kompatibilitas engine',
         icon: Info,
         keywords: 'version community edition',
-        run: () => void navigate({ to: ROUTES.ABOUT }),
+        run: () => openRoute(ROUTES.ABOUT),
       },
       {
-        id: 'nav-login',
-        category: 'Halaman',
-        title: 'Halaman Login',
-        subtitle: 'Autentikasi local-first single-user',
+        id: 'nav-logout',
+        category: 'Aksi Cepat',
+        title: 'Keluar / Kunci Sesi (Logout)',
+        subtitle: 'Akhiri sesi admin lokal dan kembali ke halaman login',
         icon: LogIn,
-        keywords: 'auth sign in',
-        run: () => void navigate({ to: ROUTES.LOGIN }),
+        keywords: 'auth logout lock sign out login',
+        run: () => {
+          void authService.logout().catch(() => undefined).finally(() => {
+            useAuthStore.getState().signOut()
+            void navigate({ to: ROUTES.LOGIN })
+          })
+        },
       },
     ]
 
     const dbObjects: CommandEntry[] = []
-    for (const conn of MOCK_DATABASE_TREE) {
-      const engineKind: ActiveEngineKind =
-        conn.engine === 'mongodb'
-          ? 'mongodb'
-          : conn.engine === 'redis'
-            ? 'redis'
-            : 'sql'
-
-      for (const db of conn.databases) {
-        for (const obj of [...db.tables, ...db.views]) {
-          const Icon =
-            obj.kind === 'collection'
-              ? FileJson
-              : obj.kind === 'key'
-                ? KeyRound
-                : obj.kind === 'view'
-                  ? Database
-                  : Table2
-
-          dbObjects.push({
-            id: `obj-${obj.id}`,
-            category: 'Objek Database',
-            title: `${db.name}.${obj.name}`,
-            subtitle: `${conn.name} (${conn.engine.toUpperCase()}) · ${obj.kind}`,
-            icon: Icon,
-            keywords: `${conn.name} ${conn.engine} ${db.name} ${obj.name} ${obj.kind}`,
-            run: () => {
-              selectDatabaseNode(
-                obj.id,
-                `${conn.name} / ${db.name} / ${obj.name}`,
-                engineKind,
-              )
-              void navigate({ to: ROUTES.DATA_BROWSER })
-            },
-          })
-        }
+    for (const conn of connections) {
+      const tables = tablesByConnection[conn.id] ?? []
+      const dbName = conn.database || 'main'
+      for (const obj of tables) {
+        const nodeId = `${conn.id}::${dbName}::${obj.name}`
+        dbObjects.push({
+          id: `obj-${nodeId}`,
+          category: 'Objek Database',
+          title: `${dbName}.${obj.name}`,
+          subtitle: `${conn.name} (${conn.engine.toUpperCase()}) · ${obj.type}`,
+          icon: obj.type === 'view' ? Database : Table2,
+          keywords: `${conn.name} ${conn.engine} ${dbName} ${obj.name} ${obj.type}`,
+          run: () => {
+            selectDatabaseNode(
+              nodeId,
+              `${conn.name} / ${dbName} / ${obj.name}`,
+              'sql',
+              conn.id,
+              obj.name,
+            )
+            openRoute(ROUTES.DATA_BROWSER)
+          },
+        })
       }
     }
 
     const actions: CommandEntry[] = [
+      ...(isDesktop
+        ? [
+            {
+              id: 'act-split-horizontal',
+              category: 'Aksi Cepat' as const,
+              title: 'Split Screen: Kiri & Kanan (Horizontal)',
+              subtitle: 'Buka 2 halaman berdampingan kiri-kanan',
+              icon: Columns2,
+              keywords: 'split screen horizontal dua halaman side by side',
+              run: () => setSplitMode('horizontal'),
+            },
+            {
+              id: 'act-split-vertical',
+              category: 'Aksi Cepat' as const,
+              title: 'Split Screen: Atas & Bawah (Vertikal)',
+              subtitle: 'Buka 2 halaman bertumpuk atas-bawah',
+              icon: Rows2,
+              keywords: 'split screen vertical atas bawah tumpuk',
+              run: () => setSplitMode('vertical'),
+            },
+            {
+              id: 'act-split-single',
+              category: 'Aksi Cepat' as const,
+              title: 'Tutup Split Screen (Kembali 1 Layar)',
+              subtitle: 'Tampilkan hanya halaman utama secara penuh',
+              icon: Square,
+              keywords: 'single screen close split',
+              run: () => setSplitMode('single'),
+            },
+          ]
+        : []),
       {
         id: 'act-toggle-left',
         category: 'Aksi Cepat',
@@ -298,13 +345,19 @@ export function CommandPalette() {
 
     return [...pages, ...dbObjects, ...actions]
   }, [
+    activePane,
     cyclePreference,
     isDesktop,
     navigate,
     selectDatabaseNode,
+    setSecondaryRoute,
     setShortcutsOpen,
+    setSplitMode,
+    splitMode,
     toggleLeft,
     toggleRight,
+    connections,
+    tablesByConnection,
   ])
 
   const filtered = useMemo(() => {
@@ -475,7 +528,12 @@ export function CommandPalette() {
 
             {/* Footer hint */}
             <div className="flex items-center justify-between border-t border-neutral-200 bg-neutral-50 px-4 py-2 text-[11px] text-neutral-500 dark:border-neutral-800 dark:bg-[#101010] dark:text-neutral-400">
-              <span>↑↓ navigasi · Enter pilih</span>
+              <span>
+                ↑↓ navigasi · Enter pilih
+                {isDesktop && splitMode !== 'single'
+                  ? ` · Target: Panel ${activePane}`
+                  : ''}
+              </span>
               <span className="inline-flex items-center gap-1">
                 <CornerDownLeft className="h-3 w-3" />
                 {filtered.length} hasil

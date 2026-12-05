@@ -1,11 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   Database,
   Edit3,
   Eye,
   EyeOff,
+  FileJson,
+  FolderOpen,
   HardDrive,
+  KeyRound,
   Lock,
   Plug,
   PlugZap,
@@ -17,6 +20,7 @@ import {
 } from 'lucide-react'
 import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
 import { CustomModal } from '../../components/dialogs/CustomModal'
+import { SqliteFileBrowserModal } from '../../components/dialogs/SqliteFileBrowserModal'
 import {
   CustomSelect,
   type SelectOption,
@@ -34,6 +38,7 @@ import {
   type ConnectionProfile,
 } from '../../features/connection-manager/connectionStore'
 import { AppShell } from '../../layouts/AppShell'
+import { ApiClientError } from '../../services/apiClient'
 import { useToastStore } from '../../stores/toastStore'
 
 type GroupFilter = 'all' | ConnectionGroup
@@ -52,6 +57,8 @@ const ENGINE_FILTER_OPTIONS: SelectOption<EngineFilter>[] = [
   { value: 'mysql', label: 'MySQL', icon: Server },
   { value: 'mariadb', label: 'MariaDB', icon: Server },
   { value: 'sqlite', label: 'SQLite', icon: HardDrive },
+  { value: 'mongodb', label: 'MongoDB', icon: FileJson },
+  { value: 'redis', label: 'Redis', icon: KeyRound },
 ]
 
 const ENGINE_FORM_OPTIONS: SelectOption<ConnectionEngine>[] = [
@@ -64,13 +71,13 @@ const ENGINE_FORM_OPTIONS: SelectOption<ConnectionEngine>[] = [
   {
     value: 'mysql',
     label: 'MySQL',
-    description: 'Default port 3306',
+    description: 'Default port 3306 (MySQL / TiDB)',
     icon: Server,
   },
   {
     value: 'mariadb',
     label: 'MariaDB',
-    description: 'Default port 3307',
+    description: 'Default port 3306',
     icon: Server,
   },
   {
@@ -78,6 +85,18 @@ const ENGINE_FORM_OPTIONS: SelectOption<ConnectionEngine>[] = [
     label: 'SQLite',
     description: 'File database lokal (.sqlite)',
     icon: HardDrive,
+  },
+  {
+    value: 'mongodb',
+    label: 'MongoDB',
+    description: 'Default port 27017 / Atlas SRV',
+    icon: FileJson,
+  },
+  {
+    value: 'redis',
+    label: 'Redis',
+    description: 'Default port 6379 (Key-Value)',
+    icon: KeyRound,
   },
 ]
 
@@ -90,7 +109,9 @@ const GROUP_FORM_OPTIONS: SelectOption<ConnectionGroup>[] = [
 const DEFAULT_PORTS: Record<ConnectionEngine, string> = {
   postgresql: '5432',
   mysql: '3306',
-  mariadb: '3307',
+  mariadb: '3306',
+  mongodb: '27017',
+  redis: '6379',
   sqlite: '-',
 }
 
@@ -111,19 +132,23 @@ function createEmptyForm(): ConnectionFormValues {
 
 export function ConnectionsPage() {
   const connections = useConnectionStore((state) => state.connections)
+  const loadConnections = useConnectionStore((state) => state.loadConnections)
   const addConnection = useConnectionStore((state) => state.addConnection)
   const updateConnection = useConnectionStore((state) => state.updateConnection)
   const deleteConnection = useConnectionStore((state) => state.deleteConnection)
+  const testConnection = useConnectionStore((state) => state.testConnection)
   const toggleConnect = useConnectionStore((state) => state.toggleConnect)
-  const recordTestResult = useConnectionStore((state) => state.recordTestResult)
   const pushToast = useToastStore((state) => state.pushToast)
 
   const [search, setSearch] = useState('')
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('all')
   const [engineFilter, setEngineFilter] = useState<EngineFilter>('all')
   const [testingId, setTestingId] = useState<string | null>(null)
+  const [togglingId, setTogglingId] = useState<string | null>(null)
 
   const [formOpen, setFormOpen] = useState(false)
+  const [fileBrowserOpen, setFileBrowserOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [formValues, setFormValues] =
     useState<ConnectionFormValues>(createEmptyForm)
@@ -133,6 +158,10 @@ export function ConnectionsPage() {
   const [deleteTarget, setDeleteTarget] = useState<ConnectionProfile | null>(
     null,
   )
+
+  useEffect(() => {
+    void loadConnections()
+  }, [loadConnections])
 
   const filteredConnections = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -186,16 +215,30 @@ export function ConnectionsPage() {
       engine,
       port: DEFAULT_PORTS[engine],
       host: engine === 'sqlite' ? 'localhost' : prev.host || '127.0.0.1',
+      database:
+        engine === 'sqlite'
+          ? prev.database || 'main'
+          : engine === 'redis'
+            ? '0'
+            : engine === 'mongodb'
+              ? prev.database === 'main' || prev.database === '0' || !prev.database
+                ? 'test'
+                : prev.database
+              : prev.database === 'main' || prev.database === '0'
+                ? ''
+                : prev.database,
       username:
         engine === 'sqlite'
           ? 'local'
           : engine === 'postgresql'
             ? 'postgres'
-            : 'root',
+            : engine === 'mongodb' || engine === 'redis'
+              ? ''
+              : 'root',
     }))
   }
 
-  const handleSave = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
     const parsed = connectionFormSchema.safeParse(formValues)
@@ -219,56 +262,108 @@ export function ConnectionsPage() {
       host: data.engine === 'sqlite' ? 'localhost' : (data.host ?? '127.0.0.1'),
       port:
         data.engine === 'sqlite'
-          ? '-'
-          : (data.port ?? DEFAULT_PORTS[data.engine]),
+          ? 0
+          : Number(data.port ?? DEFAULT_PORTS[data.engine]),
       database: data.database,
-      username: data.engine === 'sqlite' ? 'local' : (data.username ?? 'root'),
+      username:
+        data.engine === 'sqlite'
+          ? 'local'
+          : data.engine === 'mongodb' || data.engine === 'redis'
+            ? (data.username ?? '')
+            : (data.username ?? 'root'),
+      password: data.password,
       filePath: data.engine === 'sqlite' ? data.filePath : undefined,
       ssl: data.ssl,
     }
 
-    if (editingId) {
-      updateConnection(editingId, payload)
+    setSaving(true)
+    try {
+      if (editingId) {
+        await updateConnection(editingId, payload)
+        pushToast({
+          title: 'Profil koneksi diperbarui',
+          description: `${payload.name} (${payload.engine}) berhasil disimpan.`,
+          variant: 'success',
+        })
+      } else {
+        await addConnection(payload)
+        pushToast({
+          title: 'Koneksi baru ditambahkan',
+          description: `${payload.name} disimpan aman di vault backend.`,
+          variant: 'success',
+        })
+      }
+      setFormOpen(false)
+    } catch (error) {
       pushToast({
-        title: 'Profil koneksi diperbarui',
-        description: `${payload.name} (${payload.engine}) berhasil disimpan.`,
-        variant: 'success',
+        title: 'Gagal menyimpan profil koneksi',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Periksa koneksi server backend.',
+        variant: 'error',
       })
-    } else {
-      addConnection(payload)
-      pushToast({
-        title: 'Koneksi baru ditambahkan',
-        description: `${payload.name} disimpan ke vault lokal.`,
-        variant: 'success',
-      })
+    } finally {
+      setSaving(false)
     }
-
-    setFormOpen(false)
   }
 
-  const handleTestConnection = (conn: ConnectionProfile) => {
+  const handleTestConnection = async (conn: ConnectionProfile) => {
     setTestingId(conn.id)
-    window.setTimeout(() => {
-      const simulatedLatency =
-        conn.engine === 'sqlite' ? 3 : Math.floor(8 + Math.random() * 18)
-      recordTestResult(conn.id, simulatedLatency)
-      setTestingId(null)
+    try {
+      const res = await testConnection(conn.id)
+      if (res.ok) {
+        pushToast({
+          title: `Test ${conn.name} berhasil (${res.latencyMs} ms)`,
+          description: res.serverVersion
+            ? `${res.serverVersion} · ${res.message}`
+            : res.message,
+          variant: 'success',
+        })
+      } else {
+        pushToast({
+          title: `Test ${conn.name} gagal`,
+          description: res.message,
+          variant: 'error',
+        })
+      }
+    } catch (error) {
       pushToast({
-        title: `Test koneksi ${conn.name} berhasil`,
-        description: `Handshake sukses dalam ${simulatedLatency} ms.`,
-        variant: 'success',
+        title: `Gagal menguji ${conn.name}`,
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Gagal menghubungi server.',
+        variant: 'error',
       })
-    }, 500)
+    } finally {
+      setTestingId(null)
+    }
   }
 
-  const handleToggleConnect = (conn: ConnectionProfile) => {
-    toggleConnect(conn.id)
-    const nextState =
-      conn.status === 'connected' ? 'terputus' : 'terhubung ke sesi lokal'
-    pushToast({
-      title: `${conn.name} ${nextState}`,
-      variant: 'info',
-    })
+  const handleToggleConnect = async (conn: ConnectionProfile) => {
+    setTogglingId(conn.id)
+    try {
+      const updated = await toggleConnect(conn.id)
+      pushToast({
+        title:
+          updated.status === 'connected'
+            ? `${conn.name} terhubung`
+            : `${conn.name} diputuskan`,
+        variant: updated.status === 'connected' ? 'success' : 'info',
+      })
+    } catch (error) {
+      pushToast({
+        title: `Gagal mengubah status ${conn.name}`,
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Periksa file atau parameter koneksi.',
+        variant: 'error',
+      })
+    } finally {
+      setTogglingId(null)
+    }
   }
 
   return (
@@ -324,7 +419,7 @@ export function ConnectionsPage() {
       </section>
 
       {/* Filter Bar (Custom Tabs + Custom Select + Search) */}
-      <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 lg:flex-row lg:items-center lg:justify-between dark:border-neutral-800 dark:bg-[#121212]">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
         <CustomTabs
           layoutId="connections-group-tabs"
           items={GROUP_TAB_ITEMS}
@@ -332,15 +427,15 @@ export function ConnectionsPage() {
           onChange={setGroupFilter}
         />
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative sm:w-56">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="relative min-w-[160px] flex-1 sm:w-52">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama, host, database..."
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-8 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:placeholder:text-neutral-600 dark:focus:border-neutral-500"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-8 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:placeholder:text-neutral-600 dark:focus:border-white"
             />
           </div>
 
@@ -380,6 +475,10 @@ export function ConnectionsPage() {
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-neutral-50 text-neutral-800 dark:border-neutral-800 dark:bg-[#181818] dark:text-neutral-200">
                         {conn.engine === 'sqlite' ? (
                           <HardDrive className="h-4 w-4" />
+                        ) : conn.engine === 'mongodb' ? (
+                          <FileJson className="h-4 w-4" />
+                        ) : conn.engine === 'redis' ? (
+                          <KeyRound className="h-4 w-4" />
                         ) : (
                           <Server className="h-4 w-4" />
                         )}
@@ -439,18 +538,21 @@ export function ConnectionsPage() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => handleToggleConnect(conn)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                      disabled={togglingId === conn.id}
+                      onClick={() => void handleToggleConnect(conn)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-800"
                     >
                       {isConnected ? (
                         <>
                           <PlugZap className="h-3.5 w-3.5" />
-                          Putus
+                          {togglingId === conn.id ? 'Memutus...' : 'Putus'}
                         </>
                       ) : (
                         <>
                           <Plug className="h-3.5 w-3.5" />
-                          Hubungkan
+                          {togglingId === conn.id
+                            ? 'Menghubungkan...'
+                            : 'Hubungkan'}
                         </>
                       )}
                     </button>
@@ -458,7 +560,7 @@ export function ConnectionsPage() {
                     <button
                       type="button"
                       disabled={isTesting}
-                      onClick={() => handleTestConnection(conn)}
+                      onClick={() => void handleTestConnection(conn)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     >
                       {isTesting ? 'Menguji...' : 'Test'}
@@ -509,7 +611,7 @@ export function ConnectionsPage() {
                 setFormValues((prev) => ({ ...prev, name: e.target.value }))
               }
               placeholder="Contoh: Staging PostgreSQL"
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
             />
             {formErrors.name ? (
               <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -538,18 +640,28 @@ export function ConnectionsPage() {
               <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
                 Path File SQLite
               </label>
-              <input
-                type="text"
-                value={formValues.filePath ?? ''}
-                onChange={(e) =>
-                  setFormValues((prev) => ({
-                    ...prev,
-                    filePath: e.target.value,
-                  }))
-                }
-                placeholder="storage/database.sqlite"
-                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={formValues.filePath ?? ''}
+                  onChange={(e) =>
+                    setFormValues((prev) => ({
+                      ...prev,
+                      filePath: e.target.value,
+                    }))
+                  }
+                  placeholder="storage/sqlite/database.sqlite"
+                  className="min-w-0 flex-1 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFileBrowserOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs font-medium text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-[#181818] dark:text-neutral-200 dark:hover:bg-neutral-800"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Jelajahi
+                </button>
+              </div>
               {formErrors.filePath ? (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
                   {formErrors.filePath}
@@ -569,7 +681,7 @@ export function ConnectionsPage() {
                     setFormValues((prev) => ({ ...prev, host: e.target.value }))
                   }
                   placeholder="127.0.0.1"
-                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
                 />
                 {formErrors.host ? (
                   <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -589,7 +701,7 @@ export function ConnectionsPage() {
                     setFormValues((prev) => ({ ...prev, port: e.target.value }))
                   }
                   placeholder="5432"
-                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
                 />
                 {formErrors.port ? (
                   <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -603,7 +715,11 @@ export function ConnectionsPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                Database
+                {formValues.engine === 'redis'
+                  ? 'Redis DB Index (0 - 15)'
+                  : formValues.engine === 'sqlite'
+                    ? 'Alias Database'
+                    : 'Database'}
               </label>
               <input
                 type="text"
@@ -614,8 +730,14 @@ export function ConnectionsPage() {
                     database: e.target.value,
                   }))
                 }
-                placeholder="datapro_core"
-                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                placeholder={
+                  formValues.engine === 'redis'
+                    ? '0'
+                    : formValues.engine === 'mongodb'
+                      ? 'test'
+                      : 'datapro_core'
+                }
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
               />
               {formErrors.database ? (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -627,7 +749,11 @@ export function ConnectionsPage() {
             {formValues.engine !== 'sqlite' ? (
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                  Username
+                  Username{' '}
+                  {formValues.engine === 'mongodb' ||
+                  formValues.engine === 'redis'
+                    ? '(Opsional)'
+                    : ''}
                 </label>
                 <input
                   type="text"
@@ -638,8 +764,15 @@ export function ConnectionsPage() {
                       username: e.target.value,
                     }))
                   }
-                  placeholder="postgres"
-                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                  placeholder={
+                    formValues.engine === 'postgresql'
+                      ? 'postgres'
+                      : formValues.engine === 'mongodb' ||
+                          formValues.engine === 'redis'
+                        ? 'Kosongkan jika lokal tanpa auth'
+                        : 'root'
+                  }
+                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
                 />
                 {formErrors.username ? (
                   <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -671,7 +804,7 @@ export function ConnectionsPage() {
                       ? 'Biarkan kosong jika tidak berubah'
                       : 'Masukkan password'
                   }
-                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-9 pl-3 text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-9 pl-3 text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
                 />
                 <button
                   type="button"
@@ -688,12 +821,22 @@ export function ConnectionsPage() {
             </div>
           ) : null}
 
-          <CustomSwitch
-            checked={formValues.ssl}
-            onChange={(ssl) => setFormValues((prev) => ({ ...prev, ssl }))}
-            label="Aktifkan Koneksi TLS / SSL"
-            description="Direkomendasikan untuk server Development & Production."
-          />
+          {formValues.engine !== 'sqlite' ? (
+            <CustomSwitch
+              checked={formValues.ssl}
+              onChange={(ssl) => setFormValues((prev) => ({ ...prev, ssl }))}
+              label="Aktifkan Koneksi TLS / SSL"
+              description={
+                formValues.engine === 'mysql' || formValues.engine === 'mariadb'
+                  ? 'Wajib aktif untuk TiDB Cloud (port 4000) & managed MySQL/MariaDB.'
+                  : formValues.engine === 'mongodb'
+                    ? 'Aktifkan untuk MongoDB Atlas (.mongodb.net) & koneksi TLS.'
+                    : formValues.engine === 'redis'
+                      ? 'Aktifkan untuk Upstash / Redis Cloud (TLS).'
+                      : 'Direkomendasikan untuk server Development & Production (Supabase/Neon/RDS).'
+              }
+            />
+          ) : null}
 
           <div className="flex items-center justify-end gap-2 border-t border-neutral-200 pt-3.5 dark:border-neutral-800">
             <button
@@ -705,13 +848,37 @@ export function ConnectionsPage() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+              disabled={saving}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
             >
-              {editingId ? 'Simpan Perubahan' : 'Simpan Koneksi'}
+              {saving
+                ? 'Menyimpan...'
+                : editingId
+                  ? 'Simpan Perubahan'
+                  : 'Simpan Koneksi'}
             </button>
           </div>
         </form>
       </CustomModal>
+
+      <SqliteFileBrowserModal
+        open={fileBrowserOpen}
+        onClose={() => setFileBrowserOpen(false)}
+        onSelectPath={(selectedPath) => {
+          setFormValues((prev) => ({
+            ...prev,
+            filePath: selectedPath,
+            database: prev.database || 'main',
+            name:
+              prev.name ||
+              selectedPath
+                .split('/')
+                .pop()
+                ?.replace(/\.(sqlite3?|db3?)$/i, '') ||
+              'Local SQLite',
+          }))
+        }}
+      />
 
       {/* Custom Destructive Delete Dialog */}
       <ConfirmDialog
@@ -719,12 +886,24 @@ export function ConnectionsPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
           if (deleteTarget) {
-            deleteConnection(deleteTarget.id)
-            pushToast({
-              title: 'Profil koneksi dihapus',
-              description: `${deleteTarget.name} telah dihapus dari daftar.`,
-              variant: 'info',
-            })
+            void deleteConnection(deleteTarget.id)
+              .then(() => {
+                pushToast({
+                  title: 'Profil koneksi dihapus',
+                  description: `${deleteTarget.name} telah dihapus dari daftar.`,
+                  variant: 'info',
+                })
+              })
+              .catch((error) => {
+                pushToast({
+                  title: 'Gagal menghapus koneksi',
+                  description:
+                    error instanceof ApiClientError
+                      ? error.message
+                      : 'Terjadi kesalahan saat menghapus.',
+                  variant: 'error',
+                })
+              })
           }
         }}
         title="Hapus Profil Koneksi"

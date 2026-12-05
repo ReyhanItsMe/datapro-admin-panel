@@ -8,5 +8,6 @@
     "module": "nodenext",
     "moduleResolution": "nodenext"
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
 }

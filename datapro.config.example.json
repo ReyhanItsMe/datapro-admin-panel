@@ -1,0 +1,17 @@
+{
+  "auth": {
+    "blowfishSecret": "GANTI_DENGAN_64_KARAKTER_TOKEN_ACAK_ATAU_JALANKAN_NPM_RUN_GENERATE_SECRET",
+    "username": "root",
+    "password": "",
+    "encryptedPassword": false,
+    "allowNoPassword": true,
+    "sessionTtlSeconds": 43200
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  "storage": {
+    "dir": "./storage"
+  }
+}

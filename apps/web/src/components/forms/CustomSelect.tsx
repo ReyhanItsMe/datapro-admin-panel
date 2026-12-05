@@ -136,7 +136,7 @@ export function CustomSelect<T extends string = string>({
         disabled={disabled}
         onClick={handleToggle}
         onKeyDown={handleKeyDown}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 text-left font-medium text-neutral-900 transition focus:border-neutral-900 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-800 dark:bg-[#181818] dark:text-neutral-100 dark:focus:border-neutral-500 dark:focus:bg-[#141414] ${buttonPadding}`}
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border border-neutral-200 bg-neutral-50 text-left font-medium text-neutral-900 transition focus:border-neutral-950 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-800 dark:bg-[#181818] dark:text-neutral-100 dark:focus:border-white ${buttonPadding}`}
       >
         <span className="flex min-w-0 items-center gap-2">
           {SelectedIcon ? (

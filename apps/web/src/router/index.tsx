@@ -1,103 +1,165 @@
-import { createRoute, createRouter } from '@tanstack/react-router'
-import { AboutPage } from '../pages/about/AboutPage'
-import { BackupPage } from '../pages/backup/BackupPage'
-import { ConnectionsPage } from '../pages/connections/ConnectionsPage'
-import { DashboardPage } from '../pages/dashboard/DashboardPage'
-import { DataBrowserPage } from '../pages/data-browser/DataBrowserPage'
-import { ExplorerPage } from '../pages/explorer/ExplorerPage'
-import { ImportExportPage } from '../pages/import-export/ImportExportPage'
-import { LoginPage } from '../pages/login/LoginPage'
-import { MonitoringPage } from '../pages/monitoring/MonitoringPage'
-import { PluginsPage } from '../pages/plugins/PluginsPage'
-import { QueryEditorPage } from '../pages/query-editor/QueryEditorPage'
-import { SettingsPage } from '../pages/settings/SettingsPage'
-import { StructurePage } from '../pages/structure/StructurePage'
-import { UsersPage } from '../pages/users/UsersPage'
+import {
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  redirect,
+} from '@tanstack/react-router'
+import { useAuthStore } from '../stores/authStore'
 import { rootRoute } from './root'
 import { ROUTES } from './routes'
+
+async function requireAuthSession() {
+  const authed = await useAuthStore.getState().syncSession()
+  if (!authed) {
+    throw redirect({ to: ROUTES.LOGIN })
+  }
+}
+
+async function redirectIfAuthenticated() {
+  const authed = await useAuthStore.getState().syncSession()
+  if (authed) {
+    throw redirect({ to: ROUTES.HOME })
+  }
+}
 
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.HOME,
-  component: DashboardPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/dashboard/DashboardPage'),
+    'DashboardPage',
+  ),
 })
 
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.LOGIN,
-  component: LoginPage,
+  beforeLoad: redirectIfAuthenticated,
+  component: lazyRouteComponent(
+    () => import('../pages/login/LoginPage'),
+    'LoginPage',
+  ),
 })
 
 const connectionsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.CONNECTIONS,
-  component: ConnectionsPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/connections/ConnectionsPage'),
+    'ConnectionsPage',
+  ),
 })
 
 const explorerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.EXPLORER,
-  component: ExplorerPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/explorer/ExplorerPage'),
+    'ExplorerPage',
+  ),
 })
 
 const queryWorkspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.QUERY_WORKSPACE,
-  component: QueryEditorPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/query-editor/QueryEditorPage'),
+    'QueryEditorPage',
+  ),
 })
 
 const dataBrowserRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.DATA_BROWSER,
-  component: DataBrowserPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/data-browser/DataBrowserPage'),
+    'DataBrowserPage',
+  ),
 })
 
 const structureRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.STRUCTURE,
-  component: StructurePage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/structure/StructurePage'),
+    'StructurePage',
+  ),
 })
 
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.USERS,
-  component: UsersPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/users/UsersPage'),
+    'UsersPage',
+  ),
 })
 
 const importExportRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.IMPORT_EXPORT,
-  component: ImportExportPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/import-export/ImportExportPage'),
+    'ImportExportPage',
+  ),
 })
 
 const backupRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.BACKUP,
-  component: BackupPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/backup/BackupPage'),
+    'BackupPage',
+  ),
 })
 
 const monitoringRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.MONITORING,
-  component: MonitoringPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/monitoring/MonitoringPage'),
+    'MonitoringPage',
+  ),
 })
 
 const pluginsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.PLUGINS,
-  component: PluginsPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/plugins/PluginsPage'),
+    'PluginsPage',
+  ),
 })
 
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.SETTINGS,
-  component: SettingsPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/settings/SettingsPage'),
+    'SettingsPage',
+  ),
 })
 
 const aboutRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.ABOUT,
-  component: AboutPage,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/about/AboutPage'),
+    'AboutPage',
+  ),
 })
 
 export const routeTree = rootRoute.addChildren([

@@ -1,6 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { GripHorizontal } from 'lucide-react'
 
+import { useToastStore } from '../../stores/toastStore'
+
 interface ResizableSplitPaneProps {
   top: (heightPx: number) => ReactNode
   bottom: ReactNode
@@ -16,14 +18,38 @@ export function ResizableSplitPane({
   minTopHeight = 140,
   maxTopHeight = 520,
 }: ResizableSplitPaneProps) {
+  const pushToast = useToastStore((state) => state.pushToast)
   const [topHeight, setTopHeight] = useState(initialTopHeight)
   const [isDragging, setIsDragging] = useState(false)
   const dragStartRef = useRef<{ startY: number; startHeight: number } | null>(
     null,
   )
+  const hitLimitRef = useRef<'min' | 'max' | null>(null)
 
-  const clampHeight = (next: number) =>
-    Math.min(maxTopHeight, Math.max(minTopHeight, next))
+  const clampHeight = (next: number) => {
+    if (next <= minTopHeight) {
+      if (hitLimitRef.current !== 'min') {
+        hitLimitRef.current = 'min'
+        pushToast({
+          title: `Tinggi panel editor sudah minimal (${minTopHeight}px)`,
+          variant: 'info',
+        })
+      }
+      return minTopHeight
+    }
+    if (next >= maxTopHeight) {
+      if (hitLimitRef.current !== 'max') {
+        hitLimitRef.current = 'max'
+        pushToast({
+          title: `Tinggi panel editor sudah maksimal (${maxTopHeight}px)`,
+          variant: 'info',
+        })
+      }
+      return maxTopHeight
+    }
+    hitLimitRef.current = null
+    return next
+  }
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -33,6 +59,7 @@ export function ResizableSplitPane({
       startY: event.clientY,
       startHeight: topHeight,
     }
+    hitLimitRef.current = null
     setIsDragging(true)
   }
 
@@ -46,6 +73,7 @@ export function ResizableSplitPane({
     if (!dragStartRef.current) return
     event.currentTarget.releasePointerCapture(event.pointerId)
     dragStartRef.current = null
+    hitLimitRef.current = null
     setIsDragging(false)
   }
 
@@ -58,6 +86,7 @@ export function ResizableSplitPane({
       setTopHeight((h) => clampHeight(h + 20))
     } else if (event.key === 'Home') {
       event.preventDefault()
+      hitLimitRef.current = null
       setTopHeight(initialTopHeight)
     }
   }

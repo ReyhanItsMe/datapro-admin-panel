@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import {
   DndContext,
   KeyboardSensor,
@@ -35,14 +36,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Database,
   Edit3,
   FileJson,
   Filter,
   GripVertical,
   KeyRound,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
+  Server,
   Table2,
   Trash2,
 } from 'lucide-react'
@@ -58,25 +62,23 @@ import {
   type ContextMenuItem,
 } from '../../components/navigation/CustomContextMenu'
 import { CustomTabs } from '../../components/navigation/CustomTabs'
-import { MOCK_TABLE_SCHEMAS } from '../../features/database-explorer/mockMetadata'
-import { MongoDocumentViewer } from '../../features/document-viewer/MongoDocumentViewer'
-import { RedisKeyBrowser } from '../../features/document-viewer/RedisKeyBrowser'
+import { useConnectionStore } from '../../features/connection-manager/connectionStore'
+import { useLongPressContext } from '../../hooks/useLongPressContext'
 import { AppShell } from '../../layouts/AppShell'
+import { ROUTES } from '../../router/routes'
+import { ApiClientError } from '../../services/apiClient'
+import { explorerService, queryService } from '../../services/dataproService'
+import { useSettingsStore } from '../../stores/settingsStore'
 import {
   useSidebarStore,
   type ActiveEngineKind,
 } from '../../stores/sidebarStore'
 import { useToastStore } from '../../stores/toastStore'
+import type { DatabaseTableEntryDto, TableMetadataDto } from '../../types/api'
+import { quoteSqlId } from '../../utils/sqlIdentifier'
 
 type DataRecord = Record<string, string | number | boolean | null>
 type FilterOperator = 'contains' | 'equals' | 'not_equals'
-
-const TABLE_OPTIONS: SelectOption<string>[] = MOCK_TABLE_SCHEMAS.map((t) => ({
-  value: t.id,
-  label: `${t.database}.${t.tableName}`,
-  description: t.connection,
-  icon: Table2,
-}))
 
 const OPERATOR_OPTIONS: SelectOption<FilterOperator>[] = [
   { value: 'contains', label: 'Mengandung' },
@@ -85,9 +87,9 @@ const OPERATOR_OPTIONS: SelectOption<FilterOperator>[] = [
 ]
 
 const PAGE_SIZE_OPTIONS: SelectOption<string>[] = [
-  { value: '3', label: '3 / halaman' },
-  { value: '5', label: '5 / halaman' },
   { value: '10', label: '10 / halaman' },
+  { value: '25', label: '25 / halaman' },
+  { value: '50', label: '50 / halaman' },
 ]
 
 const ENGINE_MODE_TABS = [
@@ -100,7 +102,7 @@ interface GridContextTarget {
   x: number
   y: number
   row: DataRecord
-  rowId: string
+  rowIndex: number
   columnId: string
   cellValue: string
 }
@@ -117,18 +119,40 @@ const dataBrowserFeatures = tableFeatures({
 
 const colHelper = createColumnHelper<typeof dataBrowserFeatures, DataRecord>()
 
-interface DraggableHeaderCellProps {
-  header: Header<typeof dataBrowserFeatures, DataRecord>
-  renderContent: () => React.ReactNode
+function toSqlLiteral(val: unknown): string {
+  if (val === null || val === undefined || val === '') return 'NULL'
+  if (typeof val === 'number') return Number.isFinite(val) ? String(val) : 'NULL'
+  if (typeof val === 'boolean') return val ? '1' : '0'
+  const str = String(val)
+  if (/^-?\d+(\.\d+)?$/.test(str)) return str
+  return `'${str.replace(/'/g, "''")}'`
 }
 
-function DraggableHeaderCell({
-  header,
-  renderContent,
-}: DraggableHeaderCellProps) {
-  const isPinnedUtility =
-    header.column.id === '__select' || header.column.id === '__actions'
+function buildWhereClause(
+  row: DataRecord,
+  metadata: TableMetadataDto | null,
+  engine?: string,
+): string {
+  const pkCol = metadata?.columns.find((c) => c.key === 'PK')?.name
+  if (pkCol && pkCol in row && row[pkCol] !== null) {
+    return `${quoteSqlId(pkCol, engine)} = ${toSqlLiteral(row[pkCol])}`
+  }
+  const cols = Object.keys(row)
+  return cols
+    .map((c) =>
+      row[c] === null
+        ? `${quoteSqlId(c, engine)} IS NULL`
+        : `${quoteSqlId(c, engine)} = ${toSqlLiteral(row[c])}`,
+    )
+    .join(' AND ')
+}
 
+interface SortableHeaderProps {
+  header: Header<typeof dataBrowserFeatures, DataRecord, unknown>
+  children: React.ReactNode
+}
+
+function SortableColumnHeader({ header, children }: SortableHeaderProps) {
   const {
     attributes,
     listeners,
@@ -136,54 +160,32 @@ function DraggableHeaderCell({
     transform,
     transition,
     isDragging,
-  } = useSortable({
-    id: header.column.id,
-    disabled: isPinnedUtility,
-  })
+  } = useSortable({ id: header.column.id })
 
   const style = {
     transform: CSS.Translate.toString(transform),
     transition,
   }
 
-  if (isPinnedUtility) {
-    return (
-      <th
-        className={`px-4 py-3 ${
-          header.column.id === '__select' ? 'w-10' : 'text-right'
-        }`}
-      >
-        {renderContent()}
-      </th>
-    )
-  }
-
   return (
     <th
       ref={setNodeRef}
       style={style}
-      className={`px-4 py-3 select-none ${isDragging ? 'z-20 opacity-60' : ''}`}
+      className={`px-4 py-3 select-none ${
+        isDragging ? 'bg-neutral-100 opacity-75 dark:bg-neutral-800' : ''
+      }`}
     >
-      <div className="inline-flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           aria-label={`Geser kolom ${header.column.id}`}
-          title="Tarik untuk mengubah urutan kolom"
           className="cursor-grab touch-none rounded p-0.5 text-neutral-400 hover:text-neutral-700 active:cursor-grabbing dark:text-neutral-500 dark:hover:text-neutral-200"
           {...attributes}
           {...listeners}
         >
           <GripVertical className="h-3 w-3" />
         </button>
-
-        <button
-          type="button"
-          onClick={header.column.getToggleSortingHandler()}
-          className="inline-flex items-center gap-1 font-mono transition hover:text-neutral-950 dark:hover:text-white"
-        >
-          <span>{renderContent()}</span>
-          <ArrowDownUp className="h-3 w-3 opacity-60" />
-        </button>
+        {children}
       </div>
     </th>
   )
@@ -191,650 +193,1024 @@ function DraggableHeaderCell({
 
 export function DataBrowserPage() {
   const pushToast = useToastStore((state) => state.pushToast)
+  const connections = useConnectionStore((state) => state.connections)
+  const loadConnections = useConnectionStore((state) => state.loadConnections)
   const selectedEngineKind = useSidebarStore(
     (state) => state.selectedEngineKind,
   )
-  const selectedNodeLabel = useSidebarStore((state) => state.selectedNodeLabel)
-  const selectDatabaseNode = useSidebarStore(
-    (state) => state.selectDatabaseNode,
+  const selectedConnectionId = useSidebarStore(
+    (state) => state.selectedConnectionId,
   )
-  const selectedNodeId = useSidebarStore((state) => state.selectedNodeId)
-
-  const [tableId, setTableId] = useState<string>('users')
-  const [gridContext, setGridContext] = useState<GridContextTarget | null>(null)
-  const [rowsByTable, setRowsByTable] = useState<Record<string, DataRecord[]>>(
-    () => {
-      const initial: Record<string, DataRecord[]> = {}
-      for (const schema of MOCK_TABLE_SCHEMAS) {
-        initial[schema.id] = schema.sampleRows.map((row) => ({ ...row }))
-      }
-      return initial
-    },
+  const selectedDatabaseName = useSidebarStore(
+    (state) => state.selectedDatabaseName,
+  )
+  const selectedTableName = useSidebarStore((state) => state.selectedTableName)
+  const databasesByConnection = useSidebarStore(
+    (state) => state.databasesByConnection,
+  )
+  const tablesByDatabase = useSidebarStore((state) => state.tablesByDatabase)
+  const maxResultRows = useSettingsStore(
+    (state) => state.settings.maxResultRows,
   )
 
-  const [search, setSearch] = useState('')
-  const [filterColumn, setFilterColumn] = useState<string>('all')
+  const [engineOverride, setEngineOverride] = useState<ActiveEngineKind | null>(
+    null,
+  )
+  const activeEngineMode = engineOverride ?? selectedEngineKind
+
+  const connectedConnections = useMemo(
+    () =>
+      connections.filter((c) => {
+        if (c.status !== 'connected') return false
+        if (activeEngineMode === 'mongodb') return c.engine === 'mongodb'
+        if (activeEngineMode === 'redis') return c.engine === 'redis'
+        return c.engine !== 'mongodb' && c.engine !== 'redis'
+      }),
+    [connections, activeEngineMode],
+  )
+
+  const [manualConnId, setManualConnId] = useState('')
+  const activeConnId = useMemo(() => {
+    if (
+      manualConnId &&
+      connectedConnections.some((c) => c.id === manualConnId)
+    ) {
+      return manualConnId
+    }
+    if (
+      selectedConnectionId &&
+      connectedConnections.some((c) => c.id === selectedConnectionId)
+    ) {
+      return selectedConnectionId
+    }
+    return connectedConnections[0]?.id ?? ''
+  }, [manualConnId, selectedConnectionId, connectedConnections])
+
+  const activeConnectionEngine = useMemo(
+    () => connectedConnections.find((c) => c.id === activeConnId)?.engine,
+    [connectedConnections, activeConnId],
+  )
+
+  const [databasesState, setDatabasesState] = useState<string[]>([])
+  const databases = useMemo(() => {
+    if (!activeConnId) return []
+    const cached = databasesByConnection[activeConnId]
+    return cached && cached.length > 0 ? cached : databasesState
+  }, [activeConnId, databasesByConnection, databasesState])
+
+  const [manualDatabase, setManualDatabase] = useState('')
+  const activeDatabase = useMemo(() => {
+    if (manualDatabase && databases.includes(manualDatabase)) {
+      return manualDatabase
+    }
+    if (selectedDatabaseName && databases.includes(selectedDatabaseName)) {
+      return selectedDatabaseName
+    }
+    return databases[0] ?? ''
+  }, [manualDatabase, selectedDatabaseName, databases])
+
+  const [tablesState, setTablesState] = useState<DatabaseTableEntryDto[]>([])
+  const tables = useMemo(() => {
+    if (!activeConnId) return []
+    if (activeDatabase) {
+      return (
+        tablesByDatabase[`${activeConnId}::${activeDatabase}`] ?? tablesState
+      )
+    }
+    return tablesState
+  }, [activeConnId, activeDatabase, tablesByDatabase, tablesState])
+  const [manualTableName, setManualTableName] = useState('')
+  const activeTableName = useMemo(() => {
+    if (manualTableName && tables.some((t) => t.name === manualTableName)) {
+      return manualTableName
+    }
+    if (selectedTableName && tables.some((t) => t.name === selectedTableName)) {
+      return selectedTableName
+    }
+    return tables[0]?.name ?? ''
+  }, [manualTableName, selectedTableName, tables])
+
+  const [metadataState, setMetadataState] = useState<TableMetadataDto | null>(
+    null,
+  )
+  const metadata =
+    activeConnId && activeTableName ? metadataState : null
+  const [rowsState, setRowsState] = useState<DataRecord[]>([])
+  const rows = useMemo(
+    () => (activeConnId && activeTableName ? rowsState : []),
+    [activeConnId, activeTableName, rowsState],
+  )
+  const [loading, setLoading] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const [searchText, setSearchText] = useState('')
+  const [filterColumn, setFilterColumn] = useState<string>('__all__')
   const [filterOperator, setFilterOperator] =
     useState<FilterOperator>('contains')
-  const [columnOrder, setColumnOrder] = useState<string[]>(() => {
-    const first = MOCK_TABLE_SCHEMAS[0]
-    return ['__select', ...first.columns.map((c) => c.name), '__actions']
-  })
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
-  const [pageIndex, setPageIndex] = useState(0)
-  const [pageSize, setPageSize] = useState<string>('5')
+  const [filterValue, setFilterValue] = useState('')
 
-  const [docModalRow, setDocModalRow] = useState<DataRecord | null>(null)
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
+  const [columnOrder, setColumnOrder] = useState<string[]>([])
+  const [pageSize, setPageSize] = useState(25)
+  const [pageIndex, setPageIndex] = useState(0)
+
   const [editModalOpen, setEditModalOpen] = useState(false)
-  const [editingIndex, setEditingIndex] = useState<number | null>(null)
-  const [draftRecord, setDraftRecord] = useState<Record<string, string>>({})
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
-  const [singleDeleteId, setSingleDeleteId] = useState<string | null>(null)
+  const [editingOriginalRow, setEditingOriginalRow] =
+    useState<DataRecord | null>(null)
+  const [draftRow, setDraftRow] = useState<Record<string, string>>({})
+  const [savingRow, setSavingRow] = useState(false)
+
+  const [deleteRowsTarget, setDeleteRowsTarget] = useState<DataRecord[]>([])
+  const [gridContext, setGridContext] = useState<GridContextTarget | null>(null)
+
+  const { getItemProps: getGridContextProps } =
+    useLongPressContext<Omit<GridContextTarget, 'x' | 'y'>>(
+      (coords, payload) => {
+        setGridContext({ x: coords.x, y: coords.y, ...payload })
+      },
+    )
+
+  useEffect(() => {
+    void loadConnections()
+  }, [loadConnections])
+
+  useEffect(() => {
+    if (!activeConnId) return
+    let cancelled = false
+    explorerService
+      .getDatabases(activeConnId)
+      .then((dbs) => {
+        if (!cancelled) setDatabasesState(dbs)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId])
+
+  useEffect(() => {
+    if (!activeConnId) return
+    let cancelled = false
+    explorerService
+      .getTables(activeConnId, activeDatabase || undefined)
+      .then((list) => {
+        if (!cancelled) setTablesState(list)
+      })
+      .catch(() => {
+        if (!cancelled) setTablesState([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeConnId, activeDatabase])
+
+  const loadTableData = useCallback(
+    async (connId: string, tableName: string) => {
+      if (!connId || !tableName) {
+        setMetadataState(null)
+        setRowsState([])
+        return
+      }
+      const engine = connectedConnections.find((c) => c.id === connId)?.engine
+      setLoading(true)
+      setErrorMsg(null)
+      try {
+        const [meta, result] = await Promise.all([
+          explorerService.getTableMetadata(
+            connId,
+            tableName,
+            activeDatabase || undefined,
+          ),
+          queryService.execute(connId, {
+            query: `SELECT * FROM ${quoteSqlId(tableName, engine)} LIMIT ${maxResultRows};`,
+            database: activeDatabase || undefined,
+            limit: maxResultRows,
+          }),
+        ])
+        setMetadataState(meta)
+        setRowsState(result.rows)
+        const dataColNames = meta.columns.map((c) => c.name)
+        setColumnOrder(['select', ...dataColNames, 'actions'])
+        setRowSelection({})
+        setPageIndex(0)
+      } catch (error) {
+        setErrorMsg(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Gagal memuat data tabel.',
+        )
+      } finally {
+        setLoading(false)
+      }
+    },
+    [activeDatabase, connectedConnections, maxResultRows],
+  )
+
+  useEffect(() => {
+    if (!activeConnId || !activeTableName) return
+    let cancelled = false
+    Promise.all([
+      explorerService.getTableMetadata(
+        activeConnId,
+        activeTableName,
+        activeDatabase || undefined,
+      ),
+      queryService.execute(activeConnId, {
+        query: `SELECT * FROM ${quoteSqlId(activeTableName, activeConnectionEngine)} LIMIT ${maxResultRows};`,
+        database: activeDatabase || undefined,
+        limit: maxResultRows,
+      }),
+    ])
+      .then(([meta, result]) => {
+        if (cancelled) return
+        setMetadataState(meta)
+        setRowsState(result.rows)
+        const dataColNames = meta.columns.map((c) => c.name)
+        setColumnOrder(['select', ...dataColNames, 'actions'])
+        setRowSelection({})
+        setPageIndex(0)
+        setErrorMsg(null)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setErrorMsg(
+          error instanceof ApiClientError
+            ? error.message
+            : 'Gagal memuat data tabel.',
+        )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    activeConnId,
+    activeConnectionEngine,
+    activeDatabase,
+    activeTableName,
+    maxResultRows,
+  ])
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
     }),
   )
 
-  const activeSchema = useMemo(
+  const connOptions: SelectOption<string>[] = useMemo(
     () =>
-      MOCK_TABLE_SCHEMAS.find((s) => s.id === tableId) ?? MOCK_TABLE_SCHEMAS[0],
-    [tableId],
+      connectedConnections.map((c) => ({
+        value: c.id,
+        label: c.name,
+        description: `${c.engine.toUpperCase()} · ${c.database}`,
+        icon: Server,
+      })),
+    [connectedConnections],
+  )
+
+  const dbOptions: SelectOption<string>[] = useMemo(
+    () =>
+      databases.map((db) => ({
+        value: db,
+        label: db,
+        icon: Database,
+      })),
+    [databases],
+  )
+
+  const tableOptions: SelectOption<string>[] = useMemo(
+    () =>
+      tables.map((t) => ({
+        value: t.name,
+        label: t.name,
+        description: t.type,
+        icon: Table2,
+      })),
+    [tables],
   )
 
   const columnNames = useMemo(
-    () => activeSchema.columns.map((c) => c.name),
-    [activeSchema.columns],
+    () => metadata?.columns.map((c) => c.name) ?? [],
+    [metadata],
   )
 
-  const columnFilterOptions: SelectOption<string>[] = useMemo(
+  const filterColumnOptions: SelectOption<string>[] = useMemo(
     () => [
-      { value: 'all', label: 'Semua Kolom' },
+      { value: '__all__', label: 'Semua Kolom' },
       ...columnNames.map((name) => ({ value: name, label: name })),
     ],
     [columnNames],
   )
 
-  const currentRows = useMemo(
-    () => rowsByTable[activeSchema.id] ?? [],
-    [rowsByTable, activeSchema.id],
-  )
-
   const filteredRows = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    if (!query) return currentRows
+    const q = searchText.trim().toLowerCase()
+    const fv = filterValue.trim().toLowerCase()
 
-    return currentRows.filter((row) => {
-      if (filterColumn === 'all') {
-        return Object.values(row).some((val) =>
+    return rows.filter((row) => {
+      if (q) {
+        const hitSearch = Object.values(row).some((val) =>
           String(val ?? '')
             .toLowerCase()
-            .includes(query),
+            .includes(q),
         )
+        if (!hitSearch) return false
       }
 
-      const cellValue = String(row[filterColumn] ?? '').toLowerCase()
-      if (filterOperator === 'equals') return cellValue === query
-      if (filterOperator === 'not_equals') return cellValue !== query
-      return cellValue.includes(query)
+      if (fv) {
+        const valuesToCheck =
+          filterColumn === '__all__'
+            ? Object.values(row)
+            : [row[filterColumn]]
+        const matches = valuesToCheck.some((val) => {
+          const text = String(val ?? '').toLowerCase()
+          if (filterOperator === 'contains') return text.includes(fv)
+          if (filterOperator === 'equals') return text === fv
+          return text !== fv
+        })
+        if (!matches) return false
+      }
+
+      return true
     })
-  }, [currentRows, search, filterColumn, filterOperator])
+  }, [rows, searchText, filterColumn, filterOperator, filterValue])
 
   const openInsertModal = () => {
-    const emptyDraft: Record<string, string> = {}
+    const initialDraft: Record<string, string> = {}
     for (const col of columnNames) {
-      emptyDraft[col] =
-        col === 'id' ? `rec-${Date.now().toString().slice(-4)}` : ''
+      initialDraft[col] = ''
     }
-    setEditingIndex(null)
-    setDraftRecord(emptyDraft)
+    setEditingOriginalRow(null)
+    setDraftRow(initialDraft)
     setEditModalOpen(true)
   }
 
-  const openEditModal = (row: DataRecord) => {
-    const idx = currentRows.findIndex((r) => r.id === row.id)
-    const draft: Record<string, string> = {}
-    for (const col of columnNames) {
-      draft[col] = String(row[col] ?? '')
+  const openEditModal = useCallback(
+    (row: DataRecord) => {
+      const initialDraft: Record<string, string> = {}
+      for (const col of columnNames) {
+        initialDraft[col] = row[col] === null ? '' : String(row[col] ?? '')
+      }
+      setEditingOriginalRow(row)
+      setDraftRow(initialDraft)
+      setEditModalOpen(true)
+    },
+    [columnNames],
+  )
+
+  const handleSaveRow = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!activeConnId || !activeTableName) return
+
+    setSavingRow(true)
+    try {
+      if (activeConnectionEngine === 'mongodb') {
+        const docPayload: Record<string, unknown> = {}
+        for (const col of columnNames) {
+          if (col === '_id' && !editingOriginalRow && !draftRow[col]) continue
+          if (col === '_id' && editingOriginalRow) continue
+          const raw = draftRow[col] ?? ''
+          if (raw === '' && !editingOriginalRow) continue
+          docPayload[col] = raw
+        }
+
+        const command = editingOriginalRow
+          ? {
+              collection: activeTableName,
+              action: 'updateOne',
+              filter:
+                editingOriginalRow._id !== undefined
+                  ? { _id: editingOriginalRow._id }
+                  : editingOriginalRow,
+              update: docPayload,
+            }
+          : {
+              collection: activeTableName,
+              action: 'insertOne',
+              document: docPayload,
+            }
+
+        await queryService.execute(activeConnId, {
+          query: JSON.stringify(command),
+          database: activeDatabase || undefined,
+        })
+        pushToast({
+          title: editingOriginalRow
+            ? 'Dokumen diperbarui'
+            : 'Dokumen baru ditambahkan',
+          variant: 'success',
+        })
+      } else if (activeConnectionEngine === 'redis') {
+        const redisKey = (draftRow.key ?? '').trim()
+        const redisVal = draftRow.value ?? ''
+        if (!redisKey) {
+          throw new Error('Nama key Redis wajib diisi.')
+        }
+        await queryService.execute(activeConnId, {
+          query: JSON.stringify({
+            command: 'SET',
+            args: [redisKey, redisVal],
+          }),
+          database: activeDatabase || undefined,
+        })
+        pushToast({
+          title: `Key "${redisKey}" disimpan`,
+          variant: 'success',
+        })
+      } else {
+        const quotedTable = quoteSqlId(activeTableName, activeConnectionEngine)
+        if (editingOriginalRow) {
+          const assignments = columnNames
+            .map(
+              (col) =>
+                `${quoteSqlId(col, activeConnectionEngine)} = ${toSqlLiteral(draftRow[col])}`,
+            )
+            .join(', ')
+          const whereSql = buildWhereClause(
+            editingOriginalRow,
+            metadata,
+            activeConnectionEngine,
+          )
+          await queryService.execute(activeConnId, {
+            query: `UPDATE ${quotedTable} SET ${assignments} WHERE ${whereSql};`,
+            database: activeDatabase || undefined,
+          })
+          pushToast({ title: 'Baris diperbarui', variant: 'success' })
+        } else {
+          const nonEmptyCols = columnNames.filter(
+            (col) => draftRow[col] !== undefined && draftRow[col] !== '',
+          )
+          const colsToInsert =
+            nonEmptyCols.length > 0 ? nonEmptyCols : columnNames
+          const colList = colsToInsert
+            .map((c) => quoteSqlId(c, activeConnectionEngine))
+            .join(', ')
+          const valList = colsToInsert
+            .map((c) => toSqlLiteral(draftRow[c]))
+            .join(', ')
+          await queryService.execute(activeConnId, {
+            query: `INSERT INTO ${quotedTable} (${colList}) VALUES (${valList});`,
+            database: activeDatabase || undefined,
+          })
+          pushToast({ title: 'Baris baru ditambahkan', variant: 'success' })
+        }
+      }
+
+      setEditModalOpen(false)
+      await loadTableData(activeConnId, activeTableName)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menyimpan data',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Periksa tipe data atau constraint kolom.',
+        variant: 'error',
+      })
+    } finally {
+      setSavingRow(false)
     }
-    setEditingIndex(idx)
-    setDraftRecord(draft)
-    setEditModalOpen(true)
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!activeConnId || !activeTableName || deleteRowsTarget.length === 0) {
+      return
+    }
+    try {
+      for (const row of deleteRowsTarget) {
+        if (activeConnectionEngine === 'mongodb') {
+          await queryService.execute(activeConnId, {
+            query: JSON.stringify({
+              collection: activeTableName,
+              action: 'deleteOne',
+              filter: row._id !== undefined ? { _id: row._id } : row,
+            }),
+            database: activeDatabase || undefined,
+          })
+        } else if (activeConnectionEngine === 'redis') {
+          const redisKey = String(row.key ?? '')
+          if (redisKey) {
+            await queryService.execute(activeConnId, {
+              query: JSON.stringify({
+                command: 'DEL',
+                args: [redisKey],
+              }),
+              database: activeDatabase || undefined,
+            })
+          }
+        } else {
+          const quotedTable = quoteSqlId(activeTableName, activeConnectionEngine)
+          const whereSql = buildWhereClause(
+            row,
+            metadata,
+            activeConnectionEngine,
+          )
+          await queryService.execute(activeConnId, {
+            query: `DELETE FROM ${quotedTable} WHERE ${whereSql};`,
+            database: activeDatabase || undefined,
+          })
+        }
+      }
+      pushToast({
+        title: `${deleteRowsTarget.length} baris dihapus`,
+        variant: 'info',
+      })
+      setDeleteRowsTarget([])
+      await loadTableData(activeConnId, activeTableName)
+    } catch (error) {
+      pushToast({
+        title: 'Gagal menghapus baris',
+        description:
+          error instanceof ApiClientError
+            ? error.message
+            : 'Operasi DELETE gagal.',
+        variant: 'error',
+      })
+    }
   }
 
   const columns = useMemo(
     () =>
       colHelper.columns([
         colHelper.display({
-          id: '__select',
+          id: 'select',
           header: ({ table }) => (
             <CustomCheckbox
               checked={table.getIsAllPageRowsSelected()}
-              indeterminate={table.getIsSomePageRowsSelected()}
               onChange={(checked) => table.toggleAllPageRowsSelected(checked)}
-              ariaLabel="Pilih semua baris di halaman ini"
+              ariaLabel="Pilih semua baris di halaman"
             />
           ),
           cell: ({ row }) => (
             <CustomCheckbox
               checked={row.getIsSelected()}
               onChange={(checked) => row.toggleSelected(checked)}
-              ariaLabel={`Pilih baris ${row.id}`}
+              ariaLabel="Pilih baris"
             />
           ),
         }),
         ...columnNames.map((colName) =>
-          colHelper.accessor((row) => String(row[colName] ?? 'NULL'), {
-            id: colName,
-            header: colName,
-          }),
+          colHelper.accessor(
+            (row) => (row[colName] === null ? 'NULL' : String(row[colName])),
+            {
+              id: colName,
+              header: colName,
+              cell: (info) => {
+                const rawVal = info.row.original[colName]
+                if (rawVal === null) {
+                  return (
+                    <span className="font-mono text-[11px] italic text-neutral-400">
+                      NULL
+                    </span>
+                  )
+                }
+                return (
+                  <span className="block max-w-xs truncate font-mono text-xs">
+                    {String(rawVal)}
+                  </span>
+                )
+              },
+            },
+          ),
         ),
         colHelper.display({
-          id: '__actions',
+          id: 'actions',
           header: 'AKSI',
-          cell: ({ row }) => {
-            const record = row.original
-            const rowKey = String(record.id ?? row.id)
-            return (
-              <div className="flex items-center justify-end gap-1">
-                <button
-                  type="button"
-                  onClick={() => setDocModalRow(record)}
-                  title="Document Viewer (JSON)"
-                  className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-                >
-                  <FileJson className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openEditModal(record)}
-                  title="Edit Record"
-                  className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSingleDeleteId(rowKey)}
-                  title="Hapus Record"
-                  className="rounded-md p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )
-          },
+          cell: ({ row }) => (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => openEditModal(row.original)}
+                aria-label="Edit baris"
+                className="rounded p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteRowsTarget([row.original])}
+                aria-label="Hapus baris"
+                className="rounded p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ),
         }),
       ]),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [columnNames, currentRows],
+    [columnNames, openEditModal],
   )
 
   const table = useTable({
     features: dataBrowserFeatures,
     columns,
     data: filteredRows,
-    getRowId: (row, index) => String(row.id ?? index),
-    initialState: {
-      columnOrder,
-      pagination: {
-        pageIndex,
-        pageSize: Number(pageSize),
-      },
-      rowSelection,
-    },
     state: {
-      columnOrder,
-      pagination: {
-        pageIndex,
-        pageSize: Number(pageSize),
-      },
       rowSelection,
+      columnOrder,
+      pagination: { pageIndex, pageSize },
     },
-    onColumnOrderChange: setColumnOrder,
     onRowSelectionChange: setRowSelection,
+    onColumnOrderChange: setColumnOrder,
     onPaginationChange: (updater) => {
-      const prev = { pageIndex, pageSize: Number(pageSize) }
-      const next = typeof updater === 'function' ? updater(prev) : updater
+      const next =
+        typeof updater === 'function'
+          ? updater({ pageIndex, pageSize })
+          : updater
       setPageIndex(next.pageIndex)
-      setPageSize(String(next.pageSize))
+      setPageSize(next.pageSize)
     },
   })
 
-  const selectedIds = Object.keys(rowSelection).filter((k) => rowSelection[k])
-  const totalPages = Math.max(1, table.getPageCount())
-  const safePageIndex = Math.min(pageIndex, totalPages - 1)
+  const selectedCount = Object.keys(rowSelection).length
 
   const handleColumnDragEnd = (event: DragEndEvent) => {
     const { active, over } = event
     if (!over || active.id === over.id) return
-    if (
-      active.id === '__select' ||
-      active.id === '__actions' ||
-      over.id === '__select' ||
-      over.id === '__actions'
-    ) {
-      return
-    }
-
     setColumnOrder((prev) => {
-      const oldIndex = prev.indexOf(String(active.id))
-      const newIndex = prev.indexOf(String(over.id))
-      if (oldIndex < 0 || newIndex < 0) return prev
-      return arrayMove(prev, oldIndex, newIndex)
+      const oldIdx = prev.indexOf(String(active.id))
+      const newIdx = prev.indexOf(String(over.id))
+      if (oldIdx < 0 || newIdx < 0) return prev
+      return arrayMove(prev, oldIdx, newIdx)
     })
   }
 
-  const handleResetColumnOrder = () => {
-    setColumnOrder(['__select', ...columnNames, '__actions'])
-    pushToast({ title: 'Urutan kolom direset', variant: 'info' })
-  }
-
-  const handleSaveRecord = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const nextRow: DataRecord = {}
-    for (const col of columnNames) {
-      const raw = draftRecord[col] ?? ''
-      if (raw === 'true') nextRow[col] = true
-      else if (raw === 'false') nextRow[col] = false
-      else nextRow[col] = raw
-    }
-
-    setRowsByTable((prev) => {
-      const list = [...(prev[activeSchema.id] ?? [])]
-      if (editingIndex !== null && editingIndex >= 0) {
-        list[editingIndex] = nextRow
-      } else {
-        list.unshift(nextRow)
-      }
-      return { ...prev, [activeSchema.id]: list }
-    })
-
-    setEditModalOpen(false)
-    pushToast({
-      title:
-        editingIndex !== null ? 'Record diperbarui' : 'Record baru ditambahkan',
-      variant: 'success',
-    })
-  }
-
-  const handleDeleteIds = (idsToDelete: string[]) => {
-    setRowsByTable((prev) => ({
-      ...prev,
-      [activeSchema.id]: (prev[activeSchema.id] ?? []).filter(
-        (row, idx) => !idsToDelete.includes(String(row.id ?? idx)),
-      ),
-    }))
-    setRowSelection((prev) => {
-      const copy = { ...prev }
-      for (const id of idsToDelete) {
-        delete copy[id]
-      }
-      return copy
-    })
-    pushToast({
-      title: `${idsToDelete.length} record dihapus`,
-      variant: 'info',
-    })
-  }
-
-  const handleCopyJson = async (row: DataRecord) => {
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(row, null, 2))
-      pushToast({ title: 'JSON disalin ke clipboard', variant: 'success' })
-    } catch {
-      pushToast({ title: 'Gagal menyalin JSON', variant: 'error' })
-    }
-  }
-
-  const gridContextItems: ContextMenuItem[] = gridContext
+  const contextMenuItems: ContextMenuItem[] = gridContext
     ? [
         {
-          id: 'ctx-edit',
-          label: 'Edit Record',
+          id: 'copy-cell',
+          label: 'Salin Nilai Sel',
+          icon: Copy,
+          onSelect: () => {
+            void navigator.clipboard.writeText(gridContext.cellValue)
+            pushToast({ title: 'Nilai sel disalin', variant: 'info' })
+          },
+        },
+        {
+          id: 'edit-row',
+          label: 'Edit Baris Ini',
           icon: Edit3,
           onSelect: () => openEditModal(gridContext.row),
         },
         {
-          id: 'ctx-json',
-          label: 'Lihat JSON Record',
-          icon: FileJson,
-          onSelect: () => setDocModalRow(gridContext.row),
-        },
-        ...(gridContext.columnId !== '__select' &&
-        gridContext.columnId !== '__actions'
-          ? [
-              {
-                id: 'ctx-filter',
-                label: `Filter "${gridContext.columnId}" = nilai ini`,
-                icon: Filter,
-                onSelect: () => {
-                  setFilterColumn(gridContext.columnId)
-                  setFilterOperator('equals')
-                  setSearch(gridContext.cellValue)
-                  setPageIndex(0)
-                },
-              },
-              {
-                id: 'ctx-copy-cell',
-                label: 'Salin Nilai Sel',
-                icon: Copy,
-                dividerBefore: true,
-                onSelect: () => {
-                  void navigator.clipboard.writeText(gridContext.cellValue)
-                  pushToast({
-                    title: `Nilai "${gridContext.cellValue}" disalin`,
-                    variant: 'info',
-                  })
-                },
-              },
-            ]
-          : []),
-        {
-          id: 'ctx-copy-row',
-          label: 'Salin Baris (JSON)',
-          icon: Copy,
-          onSelect: () => void handleCopyJson(gridContext.row),
-        },
-        {
-          id: 'ctx-delete',
-          label: 'Hapus Record',
+          id: 'delete-row',
+          label: 'Hapus Baris Ini',
           icon: Trash2,
           danger: true,
           dividerBefore: true,
-          onSelect: () => setSingleDeleteId(gridContext.rowId),
+          onSelect: () => setDeleteRowsTarget([gridContext.row]),
         },
       ]
     : []
 
-  const handleEngineSwitch = (nextEngine: ActiveEngineKind) => {
-    selectDatabaseNode(selectedNodeId, selectedNodeLabel, nextEngine)
-  }
-
   return (
     <AppShell title="Data Browser">
-      {/* Engine Mode Switcher (SQL / MongoDB / Redis) */}
-      <section className="flex flex-col justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#121212]">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
         <CustomTabs
           layoutId="data-browser-engine-tabs"
           items={ENGINE_MODE_TABS}
-          activeId={selectedEngineKind}
-          onChange={handleEngineSwitch}
+          activeId={activeEngineMode}
+          onChange={setEngineOverride}
         />
-        <span className="truncate font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-          Objek: {selectedNodeLabel}
+
+        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+          CRUD langsung ke tabel aktif
         </span>
       </section>
 
-      {selectedEngineKind === 'mongodb' ? (
-        <MongoDocumentViewer />
-      ) : selectedEngineKind === 'redis' ? (
-        <RedisKeyBrowser />
+      {connectedConnections.length === 0 ? (
+        <section className="rounded-xl border border-neutral-200 bg-white p-10 text-center dark:border-neutral-800 dark:bg-[#121212]">
+          <Database className="mx-auto h-8 w-8 text-neutral-400 dark:text-neutral-500" />
+          <p className="mt-3 text-sm font-medium text-neutral-950 dark:text-white">
+            Belum ada koneksi{' '}
+            {activeEngineMode === 'mongodb'
+              ? 'MongoDB'
+              : activeEngineMode === 'redis'
+                ? 'Redis'
+                : 'SQL'}{' '}
+            yang terhubung
+          </p>
+          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+            Hubungkan database{' '}
+            {activeEngineMode === 'mongodb'
+              ? 'MongoDB'
+              : activeEngineMode === 'redis'
+                ? 'Redis'
+                : 'SQLite / MySQL / MariaDB / PostgreSQL'}{' '}
+            di halaman Connections untuk melihat dan mengedit data.
+          </p>
+          <Link
+            to={ROUTES.CONNECTIONS}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+          >
+            Buka Connections
+          </Link>
+        </section>
       ) : (
         <>
-          {/* Top Controls */}
-      <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <CustomSelect
-            value={tableId}
-            onChange={(nextId) => {
-              const nextSchema =
-                MOCK_TABLE_SCHEMAS.find((s) => s.id === nextId) ??
-                MOCK_TABLE_SCHEMAS[0]
-              setTableId(nextId)
-              setFilterColumn('all')
-              setColumnOrder([
-                '__select',
-                ...nextSchema.columns.map((c) => c.name),
-                '__actions',
-              ])
-              setRowSelection({})
-              setPageIndex(0)
-            }}
-            options={TABLE_OPTIONS}
-            className="sm:w-72"
-          />
+          <section className="space-y-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+                <CustomSelect
+                  value={activeConnId}
+                  onChange={(val) => {
+                    setManualConnId(val)
+                    setManualDatabase('')
+                    setManualTableName('')
+                  }}
+                  options={connOptions}
+                  className="w-full min-w-[160px] sm:w-48"
+                />
+                {databases.length > 1 ? (
+                  <CustomSelect
+                    value={activeDatabase}
+                    onChange={(val) => {
+                      setManualDatabase(val)
+                      setManualTableName('')
+                    }}
+                    options={dbOptions}
+                    placeholder="Pilih database"
+                    className="w-full min-w-[150px] sm:w-44"
+                  />
+                ) : null}
+                <CustomSelect
+                  value={activeTableName}
+                  onChange={setManualTableName}
+                  options={tableOptions}
+                  placeholder="Belum ada tabel"
+                  className="w-full min-w-[160px] sm:w-48"
+                />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleResetColumnOrder}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset Kolom
-            </button>
+                <div className="relative min-w-[160px] flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
+                  <input
+                    type="text"
+                    value={searchText}
+                    onChange={(e) => {
+                      setSearchText(e.target.value)
+                      setPageIndex(0)
+                    }}
+                    placeholder="Cari di hasil..."
+                    className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-8 text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+                  />
+                </div>
+              </div>
 
-            {selectedIds.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => setBulkDeleteOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-red-700"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Hapus Terpilih ({selectedIds.length})
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              onClick={openInsertModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Insert Record
-            </button>
-          </div>
-        </div>
-
-        {/* Filter Row (All Custom Controls) */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
-          <div className="sm:col-span-3">
-            <CustomSelect
-              value={filterColumn}
-              onChange={(val) => {
-                setFilterColumn(val)
-                setPageIndex(0)
-              }}
-              options={columnFilterOptions}
-            />
-          </div>
-
-          <div className="sm:col-span-3">
-            <CustomSelect
-              value={filterOperator}
-              onChange={(val) => {
-                setFilterOperator(val)
-                setPageIndex(0)
-              }}
-              options={OPERATOR_OPTIONS}
-              disabled={filterColumn === 'all'}
-            />
-          </div>
-
-          <div className="relative sm:col-span-6">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value)
-                setPageIndex(0)
-              }}
-              placeholder="Cari atau filter nilai record..."
-              className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-8 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Data Grid (TanStack Table v9 + dnd-kit Column Reorder) */}
-      <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="border-b border-neutral-200 bg-neutral-50/70 px-4 py-2 text-[11px] text-neutral-500 dark:border-neutral-800 dark:bg-[#161616] dark:text-neutral-400">
-          Tarik ikon grip untuk menggeser kolom · Klik kanan baris/sel untuk menu konteks.
-        </div>
-
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragEnd={handleColumnDragEnd}
-        >
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                {table.getHeaderGroups().map((group) => (
-                  <tr
-                    key={group.id}
-                    className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {selectedCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteRowsTarget(
+                        table
+                          .getSelectedRowModel()
+                          .rows.map((r) => r.original),
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
                   >
-                    <SortableContext
-                      items={columnOrder}
-                      strategy={horizontalListSortingStrategy}
-                    >
-                      {group.headers.map((header) => (
-                        <DraggableHeaderCell
-                          key={header.id}
-                          header={header}
-                          renderContent={() =>
-                            header.isPlaceholder ? null : (
-                              <table.FlexRender header={header} />
-                            )
-                          }
-                        />
-                      ))}
-                    </SortableContext>
-                  </tr>
-                ))}
-              </thead>
-              <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                {table.getRowModel().rows.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={columnOrder.length}
-                      className="px-4 py-10 text-center text-xs text-neutral-500 dark:text-neutral-400"
-                    >
-                      Tidak ada record yang cocok.
-                    </td>
-                  </tr>
-                ) : (
-                  table.getRowModel().rows.map((row) => (
-                    <tr
-                      key={row.id}
-                      className={`transition ${
-                        row.getIsSelected()
-                          ? 'bg-neutral-100/80 dark:bg-[#1c1c1c]'
-                          : 'hover:bg-neutral-50 dark:hover:bg-[#171717]'
-                      }`}
-                    >
-                      {row.getAllCells().map((cell) => (
-                        <td
-                          key={cell.id}
-                          onContextMenu={(e) => {
-                            e.preventDefault()
-                            setGridContext({
-                              x: e.clientX,
-                              y: e.clientY,
-                              row: row.original,
-                              rowId: String(row.original.id ?? row.id),
-                              columnId: cell.column.id,
-                              cellValue: String(
-                                row.original[cell.column.id] ?? '',
-                              ),
-                            })
-                          }}
-                          className="max-w-[200px] truncate px-4 py-3 font-mono text-xs text-neutral-700 dark:text-neutral-300"
-                        >
-                          <table.FlexRender cell={cell} />
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </DndContext>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus ({selectedCount})
+                  </button>
+                ) : null}
 
-        {/* Custom Pagination Footer */}
-        <div className="flex flex-col justify-between gap-3 border-t border-neutral-200 px-4 py-3 sm:flex-row sm:items-center dark:border-neutral-800">
-          <div className="flex items-center gap-3">
-            <CustomSelect
-              size="sm"
-              value={pageSize}
-              onChange={(val) => {
-                setPageSize(val)
-                setPageIndex(0)
-              }}
-              options={PAGE_SIZE_OPTIONS}
-              className="w-36"
-            />
-            <span className="text-xs text-neutral-500 dark:text-neutral-400">
-              Total {filteredRows.length} record
-            </span>
-          </div>
+                <button
+                  type="button"
+                  disabled={loading || !activeConnId || !activeTableName}
+                  onClick={() =>
+                    void loadTableData(activeConnId, activeTableName)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                  />
+                  Segarkan
+                </button>
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-neutral-500 dark:text-neutral-400">
-              Halaman {safePageIndex + 1} dari {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={!table.getCanPreviousPage()}
-              onClick={() => table.previousPage()}
-              aria-label="Halaman sebelumnya"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200 text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              disabled={!table.getCanNextPage()}
-              onClick={() => table.nextPage()}
-              aria-label="Halaman berikutnya"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-200 text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Document Viewer Modal */}
-      <CustomModal
-        open={Boolean(docModalRow)}
-        onClose={() => setDocModalRow(null)}
-        title="Document Viewer (JSON)"
-        description={`Tabel ${activeSchema.database}.${activeSchema.tableName}`}
-      >
-        {docModalRow ? (
-          <div className="space-y-3">
-            <pre className="max-h-80 overflow-auto rounded-xl border border-neutral-200 bg-neutral-50 p-4 font-mono text-xs text-neutral-900 dark:border-neutral-800 dark:bg-[#0d0d0d] dark:text-neutral-200">
-              {JSON.stringify(docModalRow, null, 2)}
-            </pre>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => handleCopyJson(docModalRow)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Salin JSON
-              </button>
+                <button
+                  type="button"
+                  disabled={!activeTableName || columnNames.length === 0}
+                  onClick={openInsertModal}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 py-2 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tambah Baris
+                </button>
+              </div>
             </div>
-          </div>
-        ) : null}
-      </CustomModal>
 
-      {/* Insert / Edit Record Modal */}
+            {columnNames.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                  <Filter className="h-3.5 w-3.5" />
+                  Filter:
+                </span>
+                <CustomSelect
+                  value={filterColumn}
+                  onChange={setFilterColumn}
+                  options={filterColumnOptions}
+                  className="w-full min-w-[140px] sm:w-44"
+                />
+                <CustomSelect
+                  value={filterOperator}
+                  onChange={setFilterOperator}
+                  options={OPERATOR_OPTIONS}
+                  className="w-full min-w-[140px] sm:w-44"
+                />
+                <input
+                  type="text"
+                  value={filterValue}
+                  onChange={(e) => {
+                    setFilterValue(e.target.value)
+                    setPageIndex(0)
+                  }}
+                  placeholder="Nilai filter..."
+                  className="min-w-[140px] flex-1 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-900 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
+                />
+                {filterValue || searchText ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchText('')
+                      setFilterValue('')
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 px-3 py-2 text-xs text-neutral-600 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+
+          {errorMsg ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+              {errorMsg}
+            </div>
+          ) : tables.length === 0 ? (
+            <div className="rounded-xl border border-neutral-200 bg-white p-8 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-400">
+              Database ini belum memiliki tabel.
+            </div>
+          ) : (
+            <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
+              <div className="overflow-x-auto">
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={handleColumnDragEnd}
+                >
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      {table.getHeaderGroups().map((group) => (
+                        <tr
+                          key={group.id}
+                          className="border-b border-neutral-200 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400"
+                        >
+                          <SortableContext
+                            items={group.headers.map((h) => h.column.id)}
+                            strategy={horizontalListSortingStrategy}
+                          >
+                            {group.headers.map((header) => {
+                              const isFixed =
+                                header.column.id === 'select' ||
+                                header.column.id === 'actions'
+                              if (isFixed) {
+                                return (
+                                  <th key={header.id} className="px-4 py-3">
+                                    <table.FlexRender header={header} />
+                                  </th>
+                                )
+                              }
+                              return (
+                                <SortableColumnHeader
+                                  key={header.id}
+                                  header={header}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={header.column.getToggleSortingHandler()}
+                                    className="inline-flex items-center gap-1 font-mono transition hover:text-neutral-950 dark:hover:text-white"
+                                  >
+                                    <table.FlexRender header={header} />
+                                    <ArrowDownUp className="h-3 w-3 opacity-60" />
+                                  </button>
+                                </SortableColumnHeader>
+                              )
+                            })}
+                          </SortableContext>
+                        </tr>
+                      ))}
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                      {table.getRowModel().rows.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={columnNames.length + 2}
+                            className="px-5 py-10 text-center text-xs text-neutral-500 dark:text-neutral-400"
+                          >
+                            Tidak ada baris data pada tabel ini.
+                          </td>
+                        </tr>
+                      ) : (
+                        table.getRowModel().rows.map((row) => (
+                          <tr
+                            key={row.id}
+                            className="hover:bg-neutral-50 dark:hover:bg-[#171717]"
+                          >
+                            {row.getAllCells().map((cell) => (
+                              <td
+                                key={cell.id}
+                                {...(cell.column.id !== 'select' &&
+                                cell.column.id !== 'actions'
+                                  ? getGridContextProps({
+                                      row: row.original,
+                                      rowIndex: row.index,
+                                      columnId: cell.column.id,
+                                      cellValue: String(
+                                        row.original[cell.column.id] ?? '',
+                                      ),
+                                    })
+                                  : {})}
+                                className="px-4 py-3 text-xs text-neutral-700 dark:text-neutral-300"
+                              >
+                                <table.FlexRender cell={cell} />
+                              </td>
+                            ))}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </DndContext>
+              </div>
+
+              <div className="flex flex-col items-center justify-between gap-3 border-t border-neutral-200 px-4 py-3 sm:flex-row dark:border-neutral-800">
+                <div className="flex items-center gap-3 text-xs text-neutral-500 dark:text-neutral-400">
+                  <span>
+                    Menampilkan {table.getRowModel().rows.length} dari{' '}
+                    {filteredRows.length} baris
+                  </span>
+                  <CustomSelect
+                    value={String(pageSize)}
+                    onChange={(val) => {
+                      setPageSize(Number(val))
+                      setPageIndex(0)
+                    }}
+                    options={PAGE_SIZE_OPTIONS}
+                    className="w-36"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!table.getCanPreviousPage()}
+                    onClick={() => table.previousPage()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Prev
+                  </button>
+                  <span className="text-xs text-neutral-600 dark:text-neutral-300">
+                    Hal {pageIndex + 1} / {Math.max(1, table.getPageCount())}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!table.getCanNextPage()}
+                    onClick={() => table.nextPage()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    Next
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      <CustomContextMenu
+        open={Boolean(gridContext)}
+        x={gridContext?.x ?? 0}
+        y={gridContext?.y ?? 0}
+        title={gridContext ? `${activeTableName}.${gridContext.columnId}` : ''}
+        items={contextMenuItems}
+        onClose={() => setGridContext(null)}
+      />
+
       <CustomModal
         open={editModalOpen}
         onClose={() => setEditModalOpen(false)}
-        title={editingIndex !== null ? 'Edit Record' : 'Insert Record Baru'}
-        description={`Target: ${activeSchema.database}.${activeSchema.tableName}`}
+        title={
+          editingOriginalRow
+            ? `Edit Baris (${activeTableName})`
+            : `Tambah Baris Baru (${activeTableName})`
+        }
+        description="Perubahan langsung disimpan ke file SQLite melalui query SQL."
       >
-        <form onSubmit={handleSaveRecord} className="space-y-3">
+        <form onSubmit={handleSaveRow} className="space-y-3">
           {columnNames.map((col) => (
             <div key={col}>
               <label className="mb-1 block font-mono text-xs font-medium text-neutral-700 dark:text-neutral-300">
@@ -842,71 +1218,42 @@ export function DataBrowserPage() {
               </label>
               <input
                 type="text"
-                value={draftRecord[col] ?? ''}
+                value={draftRow[col] ?? ''}
                 onChange={(e) =>
-                  setDraftRecord((prev) => ({ ...prev, [col]: e.target.value }))
+                  setDraftRow((prev) => ({ ...prev, [col]: e.target.value }))
                 }
-                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-neutral-500"
+                placeholder="Kosongkan untuk NULL / auto"
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
               />
             </div>
           ))}
-
-          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3.5 dark:border-neutral-800">
+          <div className="flex justify-end gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
             <button
               type="button"
               onClick={() => setEditModalOpen(false)}
-              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              className="rounded-lg border border-neutral-200 px-3.5 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+              disabled={savingRow}
+              className="rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
             >
-              Simpan Record
+              {savingRow ? 'Menyimpan...' : 'Simpan'}
             </button>
           </div>
         </form>
       </CustomModal>
 
-      {/* Confirm Bulk Delete */}
       <ConfirmDialog
-        open={bulkDeleteOpen}
-        onClose={() => setBulkDeleteOpen(false)}
-        onConfirm={() => handleDeleteIds(selectedIds)}
-        title="Hapus Record Terpilih"
-        description={`Anda akan menghapus ${selectedIds.length} record secara permanen dari tampilan tabel ${activeSchema.tableName}.`}
-        confirmLabel="Hapus Semua"
-      />
-
-      {/* Confirm Single Delete */}
-      <ConfirmDialog
-        open={Boolean(singleDeleteId)}
-        onClose={() => setSingleDeleteId(null)}
-        onConfirm={() => {
-          if (singleDeleteId) {
-            handleDeleteIds([singleDeleteId])
-          }
-        }}
-        title="Hapus Record"
-        description={`Yakin ingin menghapus record "${singleDeleteId ?? ''}" dari tabel ${activeSchema.tableName}?`}
+        open={deleteRowsTarget.length > 0}
+        onClose={() => setDeleteRowsTarget([])}
+        onConfirm={() => void handleConfirmDelete()}
+        title="Hapus Data Baris"
+        description={`Yakin ingin menghapus ${deleteRowsTarget.length} baris dari tabel "${activeTableName}"?`}
         confirmLabel="Ya, Hapus"
       />
-
-      <CustomContextMenu
-        open={Boolean(gridContext)}
-        x={gridContext?.x ?? 0}
-        y={gridContext?.y ?? 0}
-        title={
-          gridContext
-            ? `${activeSchema.tableName} · ${gridContext.columnId === '__select' || gridContext.columnId === '__actions' ? `Baris #${gridContext.rowId}` : gridContext.columnId}`
-            : undefined
-        }
-        items={gridContextItems}
-        onClose={() => setGridContext(null)}
-      />
-        </>
-      )}
     </AppShell>
   )
 }
