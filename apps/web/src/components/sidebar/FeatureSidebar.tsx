@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react'
 import { ROUTES, type AppRoutePath } from '../../router/routes'
 import { useAuthStore } from '../../stores/authStore'
+import { useSidebarStore } from '../../stores/sidebarStore'
 import { selectResolvedTheme, useThemeStore } from '../../stores/themeStore'
 import { BrandLogo } from '../common/BrandLogo'
 
@@ -41,7 +43,7 @@ const PRIMARY_FEATURES: FeatureMenuItem[] = [
     label: 'Koneksi',
     icon: Server,
     to: ROUTES.CONNECTIONS,
-    badge: '4',
+    badge: '6',
   },
   {
     id: 'explorer',
@@ -105,11 +107,13 @@ const SYSTEM_FEATURES: FeatureMenuItem[] = [
 
 interface FeatureSidebarContentProps {
   isDesktop: boolean
+  widthPx: number
   onCloseMobile: () => void
 }
 
 function FeatureSidebarContent({
   isDesktop,
+  widthPx,
   onCloseMobile,
 }: FeatureSidebarContentProps) {
   const navigate = useNavigate()
@@ -190,7 +194,10 @@ function FeatureSidebarContent({
   )
 
   return (
-    <div className="flex h-full w-72 flex-col bg-white lg:w-[272px] dark:bg-[#111111]">
+    <div
+      style={isDesktop ? { width: widthPx } : undefined}
+      className="flex h-full w-72 flex-col bg-white dark:bg-[#111111]"
+    >
       {/* Brand Header */}
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-neutral-200 px-4 dark:border-neutral-800">
         <Link
@@ -273,21 +280,63 @@ export function FeatureSidebar({
   isDesktop,
   onClose,
 }: FeatureSidebarProps) {
+  const rightWidth = useSidebarStore((state) => state.rightWidth)
+  const setRightWidth = useSidebarStore((state) => state.setRightWidth)
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+  const [resizing, setResizing] = useState(false)
+
   if (isDesktop) {
     return (
       <motion.aside
         initial={false}
         animate={{
-          width: open ? 272 : 0,
+          width: open ? rightWidth : 0,
           opacity: open ? 1 : 0,
         }}
-        transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+        transition={
+          resizing
+            ? { duration: 0 }
+            : { type: 'spring', stiffness: 320, damping: 32 }
+        }
         aria-hidden={!open}
-        className={`shrink-0 overflow-hidden bg-white dark:bg-[#111111] ${
+        className={`relative shrink-0 overflow-hidden bg-white dark:bg-[#111111] ${
           open ? 'border-l border-neutral-200 dark:border-neutral-800' : ''
         }`}
       >
-        <FeatureSidebarContent isDesktop={true} onCloseMobile={onClose} />
+        {open ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Ubah lebar sidebar fitur"
+            onPointerDown={(e) => {
+              e.preventDefault()
+              e.currentTarget.setPointerCapture(e.pointerId)
+              dragRef.current = { startX: e.clientX, startWidth: rightWidth }
+              setResizing(true)
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current) return
+              setRightWidth(
+                dragRef.current.startWidth - (e.clientX - dragRef.current.startX),
+              )
+            }}
+            onPointerUp={(e) => {
+              if (!dragRef.current) return
+              e.currentTarget.releasePointerCapture(e.pointerId)
+              dragRef.current = null
+              setResizing(false)
+            }}
+            onDoubleClick={() => setRightWidth(272)}
+            title="Seret untuk mengubah lebar sidebar (klik ganda untuk reset)"
+            className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none transition hover:bg-neutral-400/50 dark:hover:bg-neutral-600/50"
+          />
+        ) : null}
+
+        <FeatureSidebarContent
+          isDesktop={true}
+          widthPx={rightWidth}
+          onCloseMobile={onClose}
+        />
       </motion.aside>
     )
   }
@@ -303,7 +352,11 @@ export function FeatureSidebar({
           transition={{ type: 'spring', stiffness: 340, damping: 34 }}
           className="fixed inset-y-0 right-0 z-40 border-l border-neutral-200 bg-white shadow-xl dark:border-neutral-800 dark:bg-[#111111]"
         >
-          <FeatureSidebarContent isDesktop={false} onCloseMobile={onClose} />
+          <FeatureSidebarContent
+            isDesktop={false}
+            widthPx={272}
+            onCloseMobile={onClose}
+          />
         </motion.aside>
       ) : null}
     </AnimatePresence>

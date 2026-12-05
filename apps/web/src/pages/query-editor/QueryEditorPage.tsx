@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql'
 import {
   DndContext,
@@ -40,6 +40,7 @@ import {
   Table2,
   X,
 } from 'lucide-react'
+import { ResizableSplitPane } from '../../components/common/ResizableSplitPane'
 import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
 import {
   CustomSelect,
@@ -387,6 +388,22 @@ export function QueryEditorPage() {
     executeQueryNow(activeTab.sqlText)
   }
 
+  const handleRunRef = useRef(handleRunClick)
+  useEffect(() => {
+    handleRunRef.current = handleRunClick
+  })
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault()
+        handleRunRef.current()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
+
   const handleAddTab = () => {
     const nextNumber = tabs.length + 1
     const newId = `tab-${Date.now()}`
@@ -523,62 +540,71 @@ export function QueryEditorPage() {
           <button
             type="button"
             onClick={handleRunClick}
+            title="Jalankan query (Ctrl+Enter)"
             className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
             Jalankan
+            <kbd className="hidden rounded border border-neutral-700 px-1 py-0.5 font-mono text-[9px] text-neutral-300 sm:inline dark:border-neutral-300 dark:text-neutral-700">
+              Ctrl+↵
+            </kbd>
           </button>
         </div>
       </section>
 
-      {/* Multi-Tab CodeMirror Editor with dnd-kit tab reordering */}
-      <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
-        <div className="flex items-center gap-1 overflow-x-auto border-b border-neutral-200 bg-neutral-50 px-3 pt-2 dark:border-neutral-800 dark:bg-[#161616]">
-          <DndContext
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            onDragEnd={handleTabDragEnd}
-          >
-            <SortableContext
-              items={tabs.map((t) => t.id)}
-              strategy={horizontalListSortingStrategy}
-            >
-              {tabs.map((tab) => (
-                <SortableQueryTab
-                  key={tab.id}
-                  tab={tab}
-                  isActive={tab.id === activeTab.id}
-                  canClose={tabs.length > 1}
-                  onSelect={setActiveTabId}
-                  onClose={handleCloseTab}
-                />
-              ))}
-            </SortableContext>
-          </DndContext>
+      {/* Resizable Split Pane: CodeMirror Editor & Result Grid */}
+      <ResizableSplitPane
+        initialTopHeight={220}
+        minTopHeight={140}
+        maxTopHeight={480}
+        top={(editorHeight) => (
+          <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
+            <div className="flex items-center gap-1 overflow-x-auto border-b border-neutral-200 bg-neutral-50 px-3 pt-2 dark:border-neutral-800 dark:bg-[#161616]">
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleTabDragEnd}
+              >
+                <SortableContext
+                  items={tabs.map((t) => t.id)}
+                  strategy={horizontalListSortingStrategy}
+                >
+                  {tabs.map((tab) => (
+                    <SortableQueryTab
+                      key={tab.id}
+                      tab={tab}
+                      isActive={tab.id === activeTab.id}
+                      canClose={tabs.length > 1}
+                      onSelect={setActiveTabId}
+                      onClose={handleCloseTab}
+                    />
+                  ))}
+                </SortableContext>
+              </DndContext>
 
-          <button
-            type="button"
-            onClick={handleAddTab}
-            aria-label="Tab baru"
-            className="mb-1 ml-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={handleAddTab}
+                aria-label="Tab baru"
+                className="mb-1 ml-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
-        <div className="text-xs">
-          <CodeMirror
-            value={activeTab.sqlText}
-            height="210px"
-            theme={resolvedTheme}
-            extensions={[sqlExtension]}
-            onChange={(value) => updateActiveSql(value)}
-          />
-        </div>
-      </section>
-
-      {/* Results (TanStack Table v9) & History */}
-      <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
+            <div className="text-xs">
+              <CodeMirror
+                value={activeTab.sqlText}
+                height={`${editorHeight}px`}
+                theme={resolvedTheme}
+                extensions={[sqlExtension]}
+                onChange={(value) => updateActiveSql(value)}
+              />
+            </div>
+          </section>
+        )}
+        bottom={
+          <section className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
         <div className="flex flex-col justify-between gap-3 border-b border-neutral-200 p-4 sm:flex-row sm:items-center dark:border-neutral-800">
           <CustomTabs
             layoutId="query-bottom-tabs"
@@ -697,6 +723,8 @@ export function QueryEditorPage() {
           </div>
         )}
       </section>
+        }
+      />
 
       <ConfirmDialog
         open={destructiveConfirmOpen}

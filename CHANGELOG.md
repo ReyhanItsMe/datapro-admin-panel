@@ -5,6 +5,22 @@ All notable changes to **DataPro Admin Panel** are documented in this file.
 The format follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH` (`x.*.*`, `*.x.*`, `*.*.x`).  
 Per project policy, **every update** (`x.*.*`, `*.x.*`, or `*.*.x`) must update this changelog and the relevant files in `docs/`.
 
+## [0.7.0] - 2026-12-04
+
+### Added
+- **Command Palette (`Ctrl/Cmd + K`) & Keyboard Shortcuts**:
+  - Added `CommandPalette.tsx` (`useCommandPaletteStore`) searchable across all 14 pages, SQL tables, MongoDB collections, Redis keys, and quick actions, plus a header search trigger in `TopHeader.tsx`.
+  - Added `KeyboardShortcutsModal.tsx` (`Shift + ?`) and global shortcuts (`Ctrl/Cmd + B` left sidebar, `Ctrl/Cmd + \` right sidebar, `Ctrl/Cmd + Enter` run active SQL tab).
+- **Custom Context Menus (`CustomContextMenu.tsx`)**:
+  - Portal-based custom right-click menu integrated into `DatabaseSidebar.tsx` (browse data, inspect metadata, open structure, open query, copy object name) and `DataBrowserPage.tsx` SQL grid (edit row, inspect JSON, filter by cell value, copy cell/row, delete row).
+- **Resizable Split Panes & Sidebars**:
+  - Added `ResizableSplitPane.tsx` in `QueryEditorPage.tsx` for dragging vertical height between the CodeMirror SQL editor and result/history panel.
+  - Added desktop edge drag-resize handles (`leftWidth` / `rightWidth`) to `DatabaseSidebar.tsx` and `FeatureSidebar.tsx` with double-click reset.
+- **NoSQL Document Viewer & Redis Key Browser (`features/document-viewer/`)**:
+  - Added `MongoDocumentViewer.tsx` (pretty/compact JSON, filter query, insert/edit/delete JSON documents) and `RedisKeyBrowser.tsx` (key type filter, TTL editor, value inspector/editor, add/delete keys) plus MongoDB & Redis nodes in `mockDatabaseTree.ts`.
+  - Integrated engine mode switching (`SQL`, `MongoDB`, `Redis`) in `DataBrowserPage.tsx` and `ExplorerPage.tsx`.
+- Added `docs/architecture/WORKSPACE_UX.md`.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

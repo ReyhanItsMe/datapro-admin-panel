@@ -1,9 +1,15 @@
-export type DbEngineType = 'postgresql' | 'mysql' | 'mariadb' | 'sqlite'
+export type DbEngineType =
+  | 'postgresql'
+  | 'mysql'
+  | 'mariadb'
+  | 'sqlite'
+  | 'mongodb'
+  | 'redis'
 
 export interface DbObjectItem {
   id: string
   name: string
-  kind: 'table' | 'view'
+  kind: 'table' | 'view' | 'collection' | 'key'
   rows?: string
 }
 
@@ -210,6 +216,74 @@ export const MOCK_DATABASE_TREE: DbConnectionNode[] = [
             name: 'saved_queries',
             kind: 'table',
             rows: '39',
+          },
+        ],
+        views: [],
+      },
+    ],
+  },
+  {
+    id: 'conn-mongo',
+    name: 'Local MongoDB',
+    engine: 'mongodb',
+    host: '127.0.0.1:27017',
+    status: 'online',
+    databases: [
+      {
+        id: 'mongo-analytics_db',
+        name: 'analytics_db',
+        tables: [
+          {
+            id: 'mongo-analytics_db-events',
+            name: 'events',
+            kind: 'collection',
+            rows: '18.4k',
+          },
+          {
+            id: 'mongo-analytics_db-user_sessions',
+            name: 'user_sessions',
+            kind: 'collection',
+            rows: '1.9k',
+          },
+        ],
+        views: [],
+      },
+    ],
+  },
+  {
+    id: 'conn-redis',
+    name: 'Local Redis Cache',
+    engine: 'redis',
+    host: '127.0.0.1:6379',
+    status: 'online',
+    databases: [
+      {
+        id: 'redis-db0',
+        name: 'db0',
+        tables: [
+          {
+            id: 'redis-db0-session:admin',
+            name: 'session:admin',
+            kind: 'key',
+            rows: 'HASH',
+          },
+          {
+            id: 'redis-db0-cache:dashboard:stats',
+            name: 'cache:dashboard:stats',
+            kind: 'key',
+            rows: 'STRING',
+          },
+          {
+            id: 'redis-db0-rate_limit:127.0.0.1',
+            name: 'rate_limit:127.0.0.1',
+            kind: 'key',
+            rows: 'STRING',
+          },
+          {
+            id: 'redis-db0-queue:jobs:pending',
+            name: 'queue:jobs:pending',
+            kind: 'key',
+            rows: 'LIST',
           },
         ],
         views: [],

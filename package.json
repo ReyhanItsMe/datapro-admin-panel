@@ -1,7 +1,7 @@
 {
   "name": "datapro-admin-panel",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "description": "DataPro Admin Panel — Universal local-first database administration platform",
   "workspaces": [

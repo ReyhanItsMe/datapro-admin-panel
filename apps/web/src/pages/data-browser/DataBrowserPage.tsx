@@ -37,7 +37,9 @@ import {
   Copy,
   Edit3,
   FileJson,
+  Filter,
   GripVertical,
+  KeyRound,
   Plus,
   RotateCcw,
   Search,
@@ -51,8 +53,19 @@ import {
   CustomSelect,
   type SelectOption,
 } from '../../components/forms/CustomSelect'
+import {
+  CustomContextMenu,
+  type ContextMenuItem,
+} from '../../components/navigation/CustomContextMenu'
+import { CustomTabs } from '../../components/navigation/CustomTabs'
 import { MOCK_TABLE_SCHEMAS } from '../../features/database-explorer/mockMetadata'
+import { MongoDocumentViewer } from '../../features/document-viewer/MongoDocumentViewer'
+import { RedisKeyBrowser } from '../../features/document-viewer/RedisKeyBrowser'
 import { AppShell } from '../../layouts/AppShell'
+import {
+  useSidebarStore,
+  type ActiveEngineKind,
+} from '../../stores/sidebarStore'
 import { useToastStore } from '../../stores/toastStore'
 
 type DataRecord = Record<string, string | number | boolean | null>
@@ -76,6 +89,21 @@ const PAGE_SIZE_OPTIONS: SelectOption<string>[] = [
   { value: '5', label: '5 / halaman' },
   { value: '10', label: '10 / halaman' },
 ]
+
+const ENGINE_MODE_TABS = [
+  { id: 'sql' as const, label: 'SQL Table Grid', icon: Table2 },
+  { id: 'mongodb' as const, label: 'MongoDB Documents', icon: FileJson },
+  { id: 'redis' as const, label: 'Redis Key Browser', icon: KeyRound },
+]
+
+interface GridContextTarget {
+  x: number
+  y: number
+  row: DataRecord
+  rowId: string
+  columnId: string
+  cellValue: string
+}
 
 const dataBrowserFeatures = tableFeatures({
   columnOrderingFeature,
@@ -163,8 +191,17 @@ function DraggableHeaderCell({
 
 export function DataBrowserPage() {
   const pushToast = useToastStore((state) => state.pushToast)
+  const selectedEngineKind = useSidebarStore(
+    (state) => state.selectedEngineKind,
+  )
+  const selectedNodeLabel = useSidebarStore((state) => state.selectedNodeLabel)
+  const selectDatabaseNode = useSidebarStore(
+    (state) => state.selectDatabaseNode,
+  )
+  const selectedNodeId = useSidebarStore((state) => state.selectedNodeId)
 
   const [tableId, setTableId] = useState<string>('users')
+  const [gridContext, setGridContext] = useState<GridContextTarget | null>(null)
   const [rowsByTable, setRowsByTable] = useState<Record<string, DataRecord[]>>(
     () => {
       const initial: Record<string, DataRecord[]> = {}
@@ -452,9 +489,92 @@ export function DataBrowserPage() {
     }
   }
 
+  const gridContextItems: ContextMenuItem[] = gridContext
+    ? [
+        {
+          id: 'ctx-edit',
+          label: 'Edit Record',
+          icon: Edit3,
+          onSelect: () => openEditModal(gridContext.row),
+        },
+        {
+          id: 'ctx-json',
+          label: 'Lihat JSON Record',
+          icon: FileJson,
+          onSelect: () => setDocModalRow(gridContext.row),
+        },
+        ...(gridContext.columnId !== '__select' &&
+        gridContext.columnId !== '__actions'
+          ? [
+              {
+                id: 'ctx-filter',
+                label: `Filter "${gridContext.columnId}" = nilai ini`,
+                icon: Filter,
+                onSelect: () => {
+                  setFilterColumn(gridContext.columnId)
+                  setFilterOperator('equals')
+                  setSearch(gridContext.cellValue)
+                  setPageIndex(0)
+                },
+              },
+              {
+                id: 'ctx-copy-cell',
+                label: 'Salin Nilai Sel',
+                icon: Copy,
+                dividerBefore: true,
+                onSelect: () => {
+                  void navigator.clipboard.writeText(gridContext.cellValue)
+                  pushToast({
+                    title: `Nilai "${gridContext.cellValue}" disalin`,
+                    variant: 'info',
+                  })
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'ctx-copy-row',
+          label: 'Salin Baris (JSON)',
+          icon: Copy,
+          onSelect: () => void handleCopyJson(gridContext.row),
+        },
+        {
+          id: 'ctx-delete',
+          label: 'Hapus Record',
+          icon: Trash2,
+          danger: true,
+          dividerBefore: true,
+          onSelect: () => setSingleDeleteId(gridContext.rowId),
+        },
+      ]
+    : []
+
+  const handleEngineSwitch = (nextEngine: ActiveEngineKind) => {
+    selectDatabaseNode(selectedNodeId, selectedNodeLabel, nextEngine)
+  }
+
   return (
     <AppShell title="Data Browser">
-      {/* Top Controls */}
+      {/* Engine Mode Switcher (SQL / MongoDB / Redis) */}
+      <section className="flex flex-col justify-between gap-3 rounded-xl border border-neutral-200 bg-white p-4 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#121212]">
+        <CustomTabs
+          layoutId="data-browser-engine-tabs"
+          items={ENGINE_MODE_TABS}
+          activeId={selectedEngineKind}
+          onChange={handleEngineSwitch}
+        />
+        <span className="truncate font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+          Objek: {selectedNodeLabel}
+        </span>
+      </section>
+
+      {selectedEngineKind === 'mongodb' ? (
+        <MongoDocumentViewer />
+      ) : selectedEngineKind === 'redis' ? (
+        <RedisKeyBrowser />
+      ) : (
+        <>
+          {/* Top Controls */}
       <section className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#121212]">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <CustomSelect
@@ -553,7 +673,7 @@ export function DataBrowserPage() {
       {/* Data Grid (TanStack Table v9 + dnd-kit Column Reorder) */}
       <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
         <div className="border-b border-neutral-200 bg-neutral-50/70 px-4 py-2 text-[11px] text-neutral-500 dark:border-neutral-800 dark:bg-[#161616] dark:text-neutral-400">
-          Tarik ikon grip pada header kolom untuk menggeser urutan kolom.
+          Tarik ikon grip untuk menggeser kolom · Klik kanan baris/sel untuk menu konteks.
         </div>
 
         <DndContext
@@ -611,6 +731,19 @@ export function DataBrowserPage() {
                       {row.getAllCells().map((cell) => (
                         <td
                           key={cell.id}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            setGridContext({
+                              x: e.clientX,
+                              y: e.clientY,
+                              row: row.original,
+                              rowId: String(row.original.id ?? row.id),
+                              columnId: cell.column.id,
+                              cellValue: String(
+                                row.original[cell.column.id] ?? '',
+                              ),
+                            })
+                          }}
                           className="max-w-[200px] truncate px-4 py-3 font-mono text-xs text-neutral-700 dark:text-neutral-300"
                         >
                           <table.FlexRender cell={cell} />
@@ -759,6 +892,21 @@ export function DataBrowserPage() {
         description={`Yakin ingin menghapus record "${singleDeleteId ?? ''}" dari tabel ${activeSchema.tableName}?`}
         confirmLabel="Ya, Hapus"
       />
+
+      <CustomContextMenu
+        open={Boolean(gridContext)}
+        x={gridContext?.x ?? 0}
+        y={gridContext?.y ?? 0}
+        title={
+          gridContext
+            ? `${activeSchema.tableName} · ${gridContext.columnId === '__select' || gridContext.columnId === '__actions' ? `Baris #${gridContext.rowId}` : gridContext.columnId}`
+            : undefined
+        }
+        items={gridContextItems}
+        onClose={() => setGridContext(null)}
+      />
+        </>
+      )}
     </AppShell>
   )
 }

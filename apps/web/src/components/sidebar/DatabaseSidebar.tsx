@@ -1,15 +1,22 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   ChevronRight,
+  Columns3,
+  Copy,
   Database,
   Eye,
+  FileJson,
   FolderClosed,
   FolderOpen,
   HardDrive,
+  KeyRound,
   Search,
   Server,
   Table2,
+  TableProperties,
+  Terminal,
   X,
 } from 'lucide-react'
 import {
@@ -17,7 +24,16 @@ import {
   type DbConnectionNode,
   type DbEngineType,
 } from '../../features/database-explorer/mockDatabaseTree'
-import { useSidebarStore } from '../../stores/sidebarStore'
+import { ROUTES } from '../../router/routes'
+import {
+  useSidebarStore,
+  type ActiveEngineKind,
+} from '../../stores/sidebarStore'
+import { useToastStore } from '../../stores/toastStore'
+import {
+  CustomContextMenu,
+  type ContextMenuItem,
+} from '../navigation/CustomContextMenu'
 
 function getEngineBadge(engine: DbEngineType): string {
   switch (engine) {
@@ -29,25 +45,48 @@ function getEngineBadge(engine: DbEngineType): string {
       return 'MA'
     case 'sqlite':
       return 'SQ'
+    case 'mongodb':
+      return 'MG'
+    case 'redis':
+      return 'RD'
   }
 }
 
 function getEngineIcon(engine: DbEngineType) {
-  if (engine === 'sqlite') {
-    return HardDrive
-  }
+  if (engine === 'sqlite') return HardDrive
+  if (engine === 'mongodb') return FileJson
+  if (engine === 'redis') return KeyRound
   return Server
+}
+
+function toEngineKind(engine: DbEngineType): ActiveEngineKind {
+  if (engine === 'mongodb') return 'mongodb'
+  if (engine === 'redis') return 'redis'
+  return 'sql'
+}
+
+interface ContextMenuTarget {
+  x: number
+  y: number
+  id: string
+  name: string
+  label: string
+  engineKind: ActiveEngineKind
 }
 
 interface DatabaseSidebarContentProps {
   isDesktop: boolean
+  widthPx: number
   onCloseMobile: () => void
 }
 
 function DatabaseSidebarContent({
   isDesktop,
+  widthPx,
   onCloseMobile,
 }: DatabaseSidebarContentProps) {
+  const navigate = useNavigate()
+  const pushToast = useToastStore((state) => state.pushToast)
   const selectedNodeId = useSidebarStore((state) => state.selectedNodeId)
   const selectDatabaseNode = useSidebarStore(
     (state) => state.selectDatabaseNode,
@@ -61,13 +100,20 @@ function DatabaseSidebarContent({
     'conn-mysql': true,
     'conn-maria': false,
     'conn-sqlite': false,
+    'conn-mongo': true,
+    'conn-redis': true,
   })
   const [expandedDatabases, setExpandedDatabases] = useState<
     Record<string, boolean>
   >({
     'pg-datapro_core': true,
     'mysql-ecommerce_id': false,
+    'mongo-analytics_db': true,
+    'redis-db0': true,
   })
+  const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(
+    null,
+  )
 
   const normalizedFilter = filterText.trim().toLowerCase()
 
@@ -128,15 +174,92 @@ function DatabaseSidebarContent({
     }))
   }
 
-  const handleSelectObject = (id: string, label: string) => {
-    selectDatabaseNode(id, label)
+  const handleSelectObject = (
+    id: string,
+    label: string,
+    engineKind: ActiveEngineKind,
+  ) => {
+    selectDatabaseNode(id, label, engineKind)
     if (!isDesktop) {
       onCloseMobile()
     }
   }
 
+  const contextMenuItems: ContextMenuItem[] = contextTarget
+    ? [
+        {
+          id: 'browse-data',
+          label: 'Buka di Data Browser',
+          icon: TableProperties,
+          onSelect: () => {
+            selectDatabaseNode(
+              contextTarget.id,
+              contextTarget.label,
+              contextTarget.engineKind,
+            )
+            void navigate({ to: ROUTES.DATA_BROWSER })
+          },
+        },
+        {
+          id: 'open-explorer',
+          label: 'Inspeksi Metadata',
+          icon: Database,
+          onSelect: () => {
+            selectDatabaseNode(
+              contextTarget.id,
+              contextTarget.label,
+              contextTarget.engineKind,
+            )
+            void navigate({ to: ROUTES.EXPLORER })
+          },
+        },
+        {
+          id: 'open-structure',
+          label: 'Kelola Struktur',
+          icon: Columns3,
+          onSelect: () => {
+            selectDatabaseNode(
+              contextTarget.id,
+              contextTarget.label,
+              contextTarget.engineKind,
+            )
+            void navigate({ to: ROUTES.STRUCTURE })
+          },
+        },
+        {
+          id: 'open-query',
+          label: 'Buat Query Baru',
+          icon: Terminal,
+          onSelect: () => {
+            selectDatabaseNode(
+              contextTarget.id,
+              contextTarget.label,
+              contextTarget.engineKind,
+            )
+            void navigate({ to: ROUTES.QUERY_WORKSPACE })
+          },
+        },
+        {
+          id: 'copy-name',
+          label: 'Salin Nama Objek',
+          icon: Copy,
+          dividerBefore: true,
+          onSelect: () => {
+            void navigator.clipboard.writeText(contextTarget.name)
+            pushToast({
+              title: `"${contextTarget.name}" disalin ke clipboard`,
+              variant: 'info',
+            })
+          },
+        },
+      ]
+    : []
+
   return (
-    <div className="flex h-full w-72 flex-col bg-white lg:w-[280px] dark:bg-[#111111]">
+    <div
+      style={isDesktop ? { width: widthPx } : undefined}
+      className="flex h-full w-72 flex-col bg-white dark:bg-[#111111]"
+    >
       {/* Sidebar Header */}
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-neutral-200 px-4 dark:border-neutral-800">
         <div className="flex items-center gap-2.5">
@@ -173,7 +296,7 @@ function DatabaseSidebarContent({
             type="text"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
-            placeholder="Cari database atau tabel..."
+            placeholder="Cari database, tabel, koleksi..."
             className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-1.5 pr-7 pl-8 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-neutral-100 dark:placeholder:text-neutral-600 dark:focus:border-neutral-500"
           />
           {filterText ? (
@@ -189,7 +312,7 @@ function DatabaseSidebarContent({
         </div>
       </div>
 
-      {/* phpMyAdmin-style Tree */}
+      {/* phpMyAdmin-style Tree + Context Menu */}
       <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
         {filteredTree.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-neutral-400 dark:text-neutral-500">
@@ -201,12 +324,24 @@ function DatabaseSidebarContent({
               ? true
               : Boolean(expandedConnections[conn.id])
             const EngineIcon = getEngineIcon(conn.engine)
+            const engineKind = toEngineKind(conn.engine)
 
             return (
               <div key={conn.id} className="select-none">
                 <button
                   type="button"
                   onClick={() => toggleConnection(conn.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setContextTarget({
+                      x: e.clientX,
+                      y: e.clientY,
+                      id: conn.id,
+                      name: conn.name,
+                      label: conn.name,
+                      engineKind,
+                    })
+                  }}
                   className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition hover:bg-neutral-100 dark:hover:bg-[#1a1a1a]"
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
@@ -258,6 +393,17 @@ function DatabaseSidebarContent({
                               <button
                                 type="button"
                                 onClick={() => toggleDatabase(db.id)}
+                                onContextMenu={(e) => {
+                                  e.preventDefault()
+                                  setContextTarget({
+                                    x: e.clientX,
+                                    y: e.clientY,
+                                    id: db.id,
+                                    name: db.name,
+                                    label: `${conn.name} / ${db.name}`,
+                                    engineKind,
+                                  })
+                                }}
                                 className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left transition hover:bg-neutral-100 dark:hover:bg-[#1a1a1a]"
                               >
                                 <span className="flex min-w-0 items-center gap-1.5">
@@ -299,6 +445,13 @@ function DatabaseSidebarContent({
                                       {db.tables.map((tbl) => {
                                         const isSelected =
                                           selectedNodeId === tbl.id
+                                        const ItemIcon =
+                                          tbl.kind === 'collection'
+                                            ? FileJson
+                                            : tbl.kind === 'key'
+                                              ? KeyRound
+                                              : Table2
+
                                         return (
                                           <button
                                             key={tbl.id}
@@ -307,8 +460,20 @@ function DatabaseSidebarContent({
                                               handleSelectObject(
                                                 tbl.id,
                                                 `${conn.name} / ${db.name} / ${tbl.name}`,
+                                                engineKind,
                                               )
                                             }
+                                            onContextMenu={(e) => {
+                                              e.preventDefault()
+                                              setContextTarget({
+                                                x: e.clientX,
+                                                y: e.clientY,
+                                                id: tbl.id,
+                                                name: tbl.name,
+                                                label: `${conn.name} / ${db.name} / ${tbl.name}`,
+                                                engineKind,
+                                              })
+                                            }}
                                             className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs transition ${
                                               isSelected
                                                 ? 'bg-neutral-950 font-medium text-white dark:bg-white dark:text-neutral-950'
@@ -316,7 +481,7 @@ function DatabaseSidebarContent({
                                             }`}
                                           >
                                             <span className="flex min-w-0 items-center gap-1.5">
-                                              <Table2 className="h-3.5 w-3.5 shrink-0" />
+                                              <ItemIcon className="h-3.5 w-3.5 shrink-0" />
                                               <span className="truncate">
                                                 {tbl.name}
                                               </span>
@@ -347,8 +512,20 @@ function DatabaseSidebarContent({
                                               handleSelectObject(
                                                 view.id,
                                                 `${conn.name} / ${db.name} / ${view.name}`,
+                                                engineKind,
                                               )
                                             }
+                                            onContextMenu={(e) => {
+                                              e.preventDefault()
+                                              setContextTarget({
+                                                x: e.clientX,
+                                                y: e.clientY,
+                                                id: view.id,
+                                                name: view.name,
+                                                label: `${conn.name} / ${db.name} / ${view.name}`,
+                                                engineKind,
+                                              })
+                                            }}
                                             className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs transition ${
                                               isSelected
                                                 ? 'bg-neutral-950 font-medium text-white dark:bg-white dark:text-neutral-950'
@@ -392,8 +569,17 @@ function DatabaseSidebarContent({
 
       {/* Footer status */}
       <div className="border-t border-neutral-200 px-3.5 py-2.5 text-[11px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-        Dummy tree aktif · phpMyAdmin mode
+        Klik kanan node untuk menu konteks
       </div>
+
+      <CustomContextMenu
+        open={Boolean(contextTarget)}
+        x={contextTarget?.x ?? 0}
+        y={contextTarget?.y ?? 0}
+        title={contextTarget?.label}
+        items={contextMenuItems}
+        onClose={() => setContextTarget(null)}
+      />
     </div>
   )
 }
@@ -409,21 +595,63 @@ export function DatabaseSidebar({
   isDesktop,
   onClose,
 }: DatabaseSidebarProps) {
+  const leftWidth = useSidebarStore((state) => state.leftWidth)
+  const setLeftWidth = useSidebarStore((state) => state.setLeftWidth)
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+  const [resizing, setResizing] = useState(false)
+
   if (isDesktop) {
     return (
       <motion.aside
         initial={false}
         animate={{
-          width: open ? 280 : 0,
+          width: open ? leftWidth : 0,
           opacity: open ? 1 : 0,
         }}
-        transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+        transition={
+          resizing
+            ? { duration: 0 }
+            : { type: 'spring', stiffness: 320, damping: 32 }
+        }
         aria-hidden={!open}
-        className={`shrink-0 overflow-hidden bg-white dark:bg-[#111111] ${
+        className={`relative shrink-0 overflow-hidden bg-white dark:bg-[#111111] ${
           open ? 'border-r border-neutral-200 dark:border-neutral-800' : ''
         }`}
       >
-        <DatabaseSidebarContent isDesktop={true} onCloseMobile={onClose} />
+        <DatabaseSidebarContent
+          isDesktop={true}
+          widthPx={leftWidth}
+          onCloseMobile={onClose}
+        />
+
+        {open ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Ubah lebar sidebar database"
+            onPointerDown={(e) => {
+              e.preventDefault()
+              e.currentTarget.setPointerCapture(e.pointerId)
+              dragRef.current = { startX: e.clientX, startWidth: leftWidth }
+              setResizing(true)
+            }}
+            onPointerMove={(e) => {
+              if (!dragRef.current) return
+              setLeftWidth(
+                dragRef.current.startWidth + (e.clientX - dragRef.current.startX),
+              )
+            }}
+            onPointerUp={(e) => {
+              if (!dragRef.current) return
+              e.currentTarget.releasePointerCapture(e.pointerId)
+              dragRef.current = null
+              setResizing(false)
+            }}
+            onDoubleClick={() => setLeftWidth(280)}
+            title="Seret untuk mengubah lebar sidebar (klik ganda untuk reset)"
+            className="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize touch-none transition hover:bg-neutral-400/50 dark:hover:bg-neutral-600/50"
+          />
+        ) : null}
       </motion.aside>
     )
   }
@@ -439,7 +667,11 @@ export function DatabaseSidebar({
           transition={{ type: 'spring', stiffness: 340, damping: 34 }}
           className="fixed inset-y-0 left-0 z-40 border-r border-neutral-200 bg-white shadow-xl dark:border-neutral-800 dark:bg-[#111111]"
         >
-          <DatabaseSidebarContent isDesktop={false} onCloseMobile={onClose} />
+          <DatabaseSidebarContent
+            isDesktop={false}
+            widthPx={280}
+            onCloseMobile={onClose}
+          />
         </motion.aside>
       ) : null}
     </AnimatePresence>

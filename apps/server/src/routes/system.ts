@@ -5,7 +5,7 @@ export async function registerSystemRoutes(app: FastifyInstance) {
     return {
       status: 'ok',
       service: 'datapro-server',
-      version: '0.6.0',
+      version: '0.7.0',
       timestamp: new Date().toISOString(),
     }
   })
