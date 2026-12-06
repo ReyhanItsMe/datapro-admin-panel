@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="DataPro Admin Panel" width="48" height="48">
+  <title>DataPro Admin Panel</title>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="#111827"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="24" cy="16" rx="10" ry="4"/>
+    <path d="M14 16v8c0 2.2 4.5 4 10 4s10-1.8 10-4v-8"/>
+    <path d="M14 24v7c0 2.2 4.5 4 10 4s10-1.8 10-4v-7"/>
+  </g>
+</svg>

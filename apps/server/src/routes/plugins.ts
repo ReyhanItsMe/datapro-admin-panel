@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { createAuthPreHandler } from '../hooks/authGuard.js'
+import { pluginLoaderService } from '../services/pluginLoaderService.js'
 import { pluginMusicService } from '../services/pluginMusicService.js'
 import { pluginService } from '../services/pluginService.js'
 
@@ -37,6 +38,37 @@ export function registerPluginRoutes(
     }
   })
 
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/plugins/:id/trust',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const config = getConfig()
+      try {
+        const updated = pluginService.trust(config, request.params.id)
+        if (!updated) {
+          return reply.status(404).send({
+            success: false,
+            code: 'NOT_FOUND',
+            message: 'Plugin tidak ditemukan.',
+          })
+        }
+        return {
+          success: true,
+          data: updated,
+        }
+      } catch (error) {
+        return reply.status(400).send({
+          success: false,
+          code: 'PLUGIN_SECURITY_BLOCKED',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Plugin gagal diaudit keamanannya.',
+        })
+      }
+    },
+  )
+
   app.patch<{ Params: { id: string } }>(
     '/api/v1/plugins/:id',
     { preHandler: requireAuth },
@@ -51,22 +83,33 @@ export function registerPluginRoutes(
       }
 
       const config = getConfig()
-      const updated = pluginService.toggle(
-        config,
-        request.params.id,
-        parsed.data.enabled,
-      )
-      if (!updated) {
-        return reply.status(404).send({
-          success: false,
-          code: 'NOT_FOUND',
-          message: 'Plugin tidak ditemukan.',
-        })
-      }
+      try {
+        const updated = pluginService.toggle(
+          config,
+          request.params.id,
+          parsed.data.enabled,
+        )
+        if (!updated) {
+          return reply.status(404).send({
+            success: false,
+            code: 'NOT_FOUND',
+            message: 'Plugin tidak ditemukan.',
+          })
+        }
 
-      return {
-        success: true,
-        data: updated,
+        return {
+          success: true,
+          data: updated,
+        }
+      } catch (error) {
+        return reply.status(400).send({
+          success: false,
+          code: 'PLUGIN_SECURITY_BLOCKED',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Plugin diblokir oleh kebijakan keamanan.',
+        })
       }
     },
   )
@@ -126,6 +169,140 @@ export function registerPluginRoutes(
             error instanceof Error
               ? error.message
               : 'Gagal menghapus plugin.',
+        })
+      }
+    },
+  )
+
+  // Sandboxed Dynamic Plugin Client Bundle
+  app.get<{ Params: { id: string } }>(
+    '/api/v1/plugins/runtime/:id/client.js',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const config = getConfig()
+      const plugin = pluginService.getById(config, request.params.id)
+      if (!plugin) {
+        return reply.status(404).send({
+          success: false,
+          code: 'NOT_FOUND',
+          message: 'Plugin tidak ditemukan.',
+        })
+      }
+      if (!plugin.enabled || !plugin.trusted) {
+        return reply.status(403).send({
+          success: false,
+          code: 'PLUGIN_UNTRUSTED',
+          message: 'Plugin belum di-trust atau sedang nonaktif.',
+        })
+      }
+      if (plugin.security && !plugin.security.safe) {
+        return reply.status(403).send({
+          success: false,
+          code: 'PLUGIN_SECURITY_BLOCKED',
+          message:
+            plugin.security.criticalIssues[0] ??
+            'Plugin diblokir oleh Security Scanner.',
+        })
+      }
+      const rootAbs = pluginService.resolvePluginRootAbs(plugin)
+      if (!rootAbs) {
+        return reply.status(400).send({
+          success: false,
+          code: 'PLUGIN_ERROR',
+          message: 'Direktori plugin tidak valid.',
+        })
+      }
+
+      try {
+        const bundle = await pluginLoaderService.compileClientBundle(
+          plugin,
+          rootAbs,
+        )
+        return reply
+          .header('Content-Type', 'application/javascript; charset=utf-8')
+          .header('X-Content-Type-Options', 'nosniff')
+          .send(bundle)
+      } catch (error) {
+        return reply.status(400).send({
+          success: false,
+          code: 'PLUGIN_COMPILE_ERROR',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Gagal mengompilasi client plugin.',
+        })
+      }
+    },
+  )
+
+  // Sandboxed Dynamic Plugin Server Route Dispatcher
+  app.all<{ Params: { id: string; '*': string } }>(
+    '/api/v1/plugins/runtime/:id/*',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const config = getConfig()
+      const plugin = pluginService.getById(config, request.params.id)
+      if (!plugin) {
+        return reply.status(404).send({
+          success: false,
+          code: 'NOT_FOUND',
+          message: 'Plugin tidak ditemukan.',
+        })
+      }
+      if (!plugin.enabled || !plugin.trusted) {
+        return reply.status(403).send({
+          success: false,
+          code: 'PLUGIN_UNTRUSTED',
+          message: 'Plugin belum di-trust atau sedang nonaktif.',
+        })
+      }
+      if (plugin.security && !plugin.security.safe) {
+        return reply.status(403).send({
+          success: false,
+          code: 'PLUGIN_SECURITY_BLOCKED',
+          message:
+            plugin.security.criticalIssues[0] ??
+            'Plugin diblokir oleh Security Scanner.',
+        })
+      }
+      const rootAbs = pluginService.resolvePluginRootAbs(plugin)
+      if (!rootAbs) {
+        return reply.status(400).send({
+          success: false,
+          code: 'PLUGIN_ERROR',
+          message: 'Direktori plugin tidak valid.',
+        })
+      }
+
+      const subPath = `/${(request.params['*'] ?? '').replace(/^\/+/, '')}`
+      try {
+        const out = await pluginLoaderService.executeServerRoute(
+          config,
+          plugin,
+          rootAbs,
+          {
+            method: request.method,
+            path: subPath,
+            query: (request.query as Record<string, unknown>) ?? {},
+            body: request.body,
+          },
+        )
+        return reply.status(out.statusCode).send({
+          success: true,
+          data: out.data,
+        })
+      } catch (error) {
+        const statusCode =
+          typeof (error as { statusCode?: unknown }).statusCode === 'number'
+            ? (error as { statusCode: number }).statusCode
+            : 400
+        return reply.status(statusCode).send({
+          success: false,
+          code: statusCode === 408 ? 'PLUGIN_TIMEOUT' : 'PLUGIN_RUNTIME_ERROR',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Gagal mengeksekusi route plugin di sandbox.',
         })
       }
     },

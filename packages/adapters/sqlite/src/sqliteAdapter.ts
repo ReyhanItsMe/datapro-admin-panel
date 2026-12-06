@@ -305,6 +305,17 @@ export class SqliteAdapter implements DatabaseAdapter {
     const durationMs = Math.max(1, Math.round(performance.now() - startedAt))
     const lastResult = results[results.length - 1]
     if (!lastResult) {
+      // Query baca (SELECT/PRAGMA/EXPLAIN) tanpa hasil harus menghasilkan
+      // result-set kosong, bukan baris ringkasan DML.
+      if (!mightMutateDatabase(query)) {
+        return {
+          columns: [],
+          rows: [],
+          rowCount: 0,
+          durationMs,
+          truncated: false,
+        }
+      }
       return {
         columns: ['status', 'rows_modified'],
         rows: [

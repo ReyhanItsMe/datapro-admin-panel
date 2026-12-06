@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { musicPluginService } from '../services/dataproService'
-import type { MusicTrackDto } from '../types/api'
+import type { MusicTrackDto, UnsupportedAudioFileDto } from '../types/api'
 import { getSafeLocalStorage } from './persistStorage'
 
 export type RepeatMode = 'off' | 'all' | 'one'
@@ -18,6 +18,7 @@ interface MusicPlayerState {
   fabPos: FloatingWindowPos | null
   tracksDir: string
   tracks: MusicTrackDto[]
+  unsupportedFiles: UnsupportedAudioFileDto[]
   loadingTracks: boolean
   currentTrackId: string | null
   currentTime: number
@@ -61,6 +62,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>()(
       fabPos: null,
       tracksDir: 'plugins/official/music-player/tracks',
       tracks: [],
+      unsupportedFiles: [],
       loadingTracks: false,
       currentTrackId: null,
       currentTime: 0,
@@ -90,6 +92,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>()(
           set({
             tracksDir: result.tracksDir,
             tracks: result.tracks,
+            unsupportedFiles: result.unsupportedFiles ?? [],
             loadingTracks: false,
             currentTrackId: hasCurrent
               ? currentId

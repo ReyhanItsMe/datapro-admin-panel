@@ -470,6 +470,14 @@ export interface ListDbUsersResultDto {
   users: DatabaseEngineUserDto[]
 }
 
+export interface PluginSecurityReportDto {
+  safe: boolean
+  codeHash: string
+  scannedFiles: string[]
+  criticalIssues: string[]
+  warnings: string[]
+}
+
 export interface PluginManifestDto {
   id: string
   name: string
@@ -482,6 +490,14 @@ export interface PluginManifestDto {
   pluginDir?: string
   widget?: string
   tracksDir?: string
+  entry?: {
+    server?: string
+    client?: string
+  }
+  trusted?: boolean
+  trustedHash?: string
+  integrityMismatch?: boolean
+  security?: PluginSecurityReportDto
 }
 
 export interface MusicTrackDto {
@@ -497,9 +513,15 @@ export interface MusicTrackDto {
   streamUrl: string
 }
 
+export interface UnsupportedAudioFileDto {
+  filename: string
+  reason: string
+}
+
 export interface MusicTrackListDto {
   tracksDir: string
   tracks: MusicTrackDto[]
+  unsupportedFiles?: UnsupportedAudioFileDto[]
 }
 
 export interface AppSettingsDto {
@@ -515,4 +537,158 @@ export interface AppSettingsDto {
   storagePath?: string
   serverHost?: string
   serverPort?: number
+}
+
+/* ---------- Table Editor, Saved Queries & Schema Diff (v0.25.0) ---------- */
+
+export type TableCellValue = string | number | boolean | null
+
+export interface TableColumnEntryDto {
+  name: string
+  dataType: string
+  nullable: boolean
+  defaultValue: string
+  comment: string
+  key?: 'PK' | 'FK' | 'UNI'
+  primaryKey: boolean
+  indexed: boolean
+  unique: boolean
+}
+
+export interface TableColumnsDto {
+  connectionId: string
+  database: string
+  tableName: string
+  columnCount: number
+  primaryKey: string[]
+  columns: TableColumnEntryDto[]
+}
+
+export interface TableRowsDto {
+  connectionId: string
+  database: string
+  tableName: string
+  page: number
+  pageSize: number
+  totalRows: number
+  returnedRows: number
+  columns: string[]
+  rows: Array<Record<string, TableCellValue>>
+  durationMs: number
+  sql: string
+}
+
+export interface TableRowsQueryDto {
+  database?: string
+  page?: number
+  pageSize?: number
+  sortBy?: string
+  sortDir?: 'asc' | 'desc'
+  search?: string
+}
+
+export interface TableMutationResultDto {
+  sql: string
+  affectedRows: number
+}
+
+export type RowKeyDto = Record<string, TableCellValue>
+
+export interface SavedQueryDto {
+  id: string
+  name: string
+  sqlText: string
+  connectionId?: string
+  database?: string
+  tags: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface SavedQueryInputDto {
+  name: string
+  sqlText: string
+  connectionId?: string
+  database?: string
+  tags?: string[]
+}
+
+export interface SavedQueryRunResultDto extends QueryResultStateDto {
+  savedQueryId: string
+}
+
+export interface QueryResultStateDto {
+  columns: string[]
+  rows: Array<Record<string, TableCellValue>>
+  rowCount: number
+  durationMs: number
+  truncated?: boolean
+  affectedRows?: number
+}
+
+export interface SchemaDiffColumnChangeDto {
+  column: string
+  before: {
+    name: string
+    dataType: string
+    nullable: boolean
+    defaultValue: string
+    key?: 'PK' | 'FK' | 'UNI'
+  }
+  after: {
+    name: string
+    dataType: string
+    nullable: boolean
+    defaultValue: string
+    key?: 'PK' | 'FK' | 'UNI'
+  }
+  fields: Array<'dataType' | 'nullable' | 'defaultValue' | 'key'>
+}
+
+export interface SchemaDiffTableRefDto {
+  connectionId?: string
+  table: string
+  database?: string
+}
+
+export interface SchemaDiffDto {
+  source: {
+    connectionId: string
+    connectionName: string
+    database: string
+    table: string
+  }
+  target: {
+    connectionId: string
+    connectionName: string
+    database: string
+    table: string
+  }
+  identical: boolean
+  engine: {
+    source: DatabaseEngineId
+    target: DatabaseEngineId
+    sameEngine: boolean
+  }
+  columns: {
+    added: Array<{
+      name: string
+      dataType: string
+      nullable: boolean
+      defaultValue: string
+      key?: 'PK' | 'FK' | 'UNI'
+    }>
+    removed: Array<{
+      name: string
+      dataType: string
+      nullable: boolean
+      defaultValue: string
+      key?: 'PK' | 'FK' | 'UNI'
+    }>
+    changed: SchemaDiffColumnChangeDto[]
+  }
+  indexes: { onlyInSource: string[]; onlyInTarget: string[] }
+  foreignKeys: { onlyInSource: string[]; onlyInTarget: string[] }
+  ddlPreview: string[]
+  notes: string[]
 }

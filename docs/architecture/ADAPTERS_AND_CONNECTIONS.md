@@ -1,6 +1,6 @@
 # Database Contracts, Credential Vault & Adapters (`v0.15.0`)
 
-Dokumen ini menjelaskan arsitektur kontrak adapter, enkripsi kredensial koneksi, dan seluruh implementasi adapter database pada DataPro Admin Panel (`SQLite`, `MySQL`, `MariaDB`, `PostgreSQL`, `MongoDB`, dan `Redis`).
+Dokumen ini menjelaskan arsitektur kontrak adapter, enkripsi kredensial koneksi, dan seluruh implementasi adapter database pada DataPro Admin Panel (`SQLite`, `MySQL`, `MariaDB`, `PostgreSQL`, `MongoDB`, dan `Redis`). Sejak `v0.26.0`, MariaDB punya paket adapter sendiri.
 
 ## 1. Standar Kontrak (`@datapro/contracts`)
 - Lokasi: `packages/contracts/src/index.ts`
@@ -18,7 +18,8 @@ Dokumen ini menjelaskan arsitektur kontrak adapter, enkripsi kredensial koneksi,
 
 ## 3. Daftar Adapter Terimplementasi
 - **SQLite (`@datapro/adapter-sqlite`)**: `packages/adapters/sqlite` (`sql.js` pure JS/WASM, baca/tulis file lokal + helper `createSqliteDatabaseFile`).
-- **MySQL / MariaDB / TiDB (`@datapro/adapter-mysql`)**: `packages/adapters/mysql` (`mysql2/promise`, local & cloud/TiDB Cloud port `4000` dengan TLS `TLSv1.2+`, multi-database, `information_schema` + `SHOW INDEX`).
+- **MySQL / TiDB (`@datapro/adapter-mysql`)**: `packages/adapters/mysql` (`mysql2/promise`, local & cloud/TiDB Cloud port `4000` dengan TLS `TLSv1.2+`, multi-database, `information_schema` + `SHOW INDEX`).
+- **MariaDB (`@datapro/adapter-mariadb`)**: `packages/adapters/mariadb` — memakai protokol MySQL di atas `MysqlAdapter` dengan tambalan dialek MariaDB: opsi koneksi (`utf8mb4`, `dateStrings`, `multipleStatements: false`), pemetaan error `ER_*`/errno ke Bahasa Indonesia, deteksi versi (`5.5.5-10.11.6-MariaDB` → `MariaDB 10.11.6`), dan matriks kapabilitas (`RETURNING`, `SYSTEM VERSIONING`, tipe `JSON` asli, `sys` schema, atomic DDL). Detail: `docs/adapters/MARIADB_ADAPTER.md`.
 - **PostgreSQL (`@datapro/adapter-postgresql`)**: `packages/adapters/postgresql` (`pg` pool per database, local & cloud Supabase/Neon/RDS, `pg_database`, multi-schema `information_schema`, `pg_index`, `referential_constraints`, `pg_total_relation_size`).
 - **MongoDB (`@datapro/adapter-mongodb`)**: `packages/adapters/mongodb` (`mongodb` `MongoClient`, local & Atlas `mongodb+srv://`, koleksi, inferensi schema BSON, JSON MQL CRUD + `aggregate`, serta fallback `SELECT * FROM <collection>`).
 - **Redis (`@datapro/adapter-redis`)**: `packages/adapters/redis` (`ioredis`, local & TLS Upstash/Redis Cloud, DB `db0`–`db15`, `SCAN` keyspace, CLI command runner `GET`/`SET`/`HGETALL`/`KEYS`/`DEL`/`INFO`, serta fallback `SELECT * FROM "all_keys"`).

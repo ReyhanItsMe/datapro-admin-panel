@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="MariaDB" width="48" height="48">
+  <title>MariaDB</title>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="#0A7EA4" fill-opacity="0.12"/>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="none" stroke="#0A7EA4" stroke-opacity="0.35" stroke-width="1.5"/>
+  <g fill="none" stroke="#0A7EA4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="24" cy="14" rx="11" ry="4.2"/>
+    <path d="M13 14v8c0 2.3 4.9 4.2 11 4.2s11-1.9 11-4.2v-8"/>
+    <path d="M13 22v6"/>
+    <path d="M35 22v6"/>
+  </g>
+  <text x="24" y="40" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="8" font-weight="600" fill="#0A7EA4">MariaDB</text>
+</svg>

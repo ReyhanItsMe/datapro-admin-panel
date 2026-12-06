@@ -5,6 +5,270 @@ All notable changes to **DataPro Admin Panel** are documented in this file.
 The format follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH` (`x.*.*`, `*.x.*`, `*.*.x`).  
 Per project policy, **every update** (`x.*.*`, `*.x.*`, or `*.*.x`) must update this changelog and the relevant files in `docs/`.
 
+## [0.27.0] - 2026-12-04
+
+### Changed
+- **Data Grid bersama mulai dipakai** (sebelumnya hanya disimpan di `components/data-grid`):
+  - **`/monitoring` — tab Active Sessions**: tabel sesi database diganti `<DataGrid density="compact">`
+    dengan kolom `Koneksi`/`Session`/`User`/`Database`/`State`/`Query / Command`, sorting per kolom,
+    dan truncate pada kolom query.
+  - **`/users` — daftar user database**: `<DataGrid>` dengan sorting username/host/role/status,
+    badge role & status tetap dipertahankan, serta tombol *Hak Akses* dan hapus dipasang lewat
+    `renderRowActions` (bukan lagi `<td>` manual).
+  - **`/import-export` — preview file**: kolom dibangun dinamis dari header file (`DataGridColumn`
+    hasil `map`), tetap `max-w-[160px] truncate`, dan sekarang bisa diurutkan per kolom.
+  - Efek samping positif: ketiga daftar mendapat empty state, `aria-sort`, serta tampilan
+    loading/error yang konsisten tanpa kode duplikat per halaman.
+- **`DataGrid` kini punya mode sorting tak-terkendali**: bila pemanggil tidak mengirim
+  `onSortChange`, klik header langsung mengurutkan `rows` sendiri (asc → desc → tanpa sorting).
+  Sebelumnya ikon sort hanya tampil tanpa efek karena state sorting wajib disediakan pemanggil —
+  ketahuan saat uji browser di `/users` dan langsung diperbaiki. Mode terkendali (`sort` +
+  `onSortChange`) tetap dipakai untuk paging server-side seperti Table Editor.
+- **Docs**: `docs/architecture/SHARED_UI_PRIMITIVES.md` kini memuat **peta pemakaian** Data Grid —
+  halaman mana yang sudah memakai (`monitoring`, `users`, `import-export`) dan halaman mana yang
+  sengaja ditunda (`data-browser`, `table-editor`, `query`, tab `explorer`) beserta alasannya
+  (drag-urut kolom, context menu, dan editing inline belum didukung DataGrid).
+
+### Notes
+- Data Browser, Table Editor, dan hasil query **tidak dipindahkan** pada rilis ini: ketiganya masih
+  memakai TanStack Table dengan kemampuan interaktif khas. Migrasinya menunggu DataGrid mendukung
+  reorder kolom + context menu agar tidak ada fitur yang hilang.
+- Ikon engine (`EngineIcon` + `public/icons/*.svg`) tetap disimpan untuk pemakaian berikutnya.
+
+## [0.26.0] - 2026-12-04
+
+### Added
+- **Adapter MariaDB (`@datapro/adapter-mariadb`, `packages/adapters/mariadb`)**: paket adapter
+  mandiri yang mengisi folder `packages/adapters/mariadb/src` yang sebelumnya kosong.
+  - `MariaDbAdapter` memakai protokol wire MySQL di atas `MysqlAdapter` (tanpa duplikasi kode
+    pool/query/metadata) dengan `engine` dipaksa `mariadb`, lalu menambal perbedaan dialek:
+    - `buildMariadbConnectionOptions()` — port `3306`, `charset utf8mb4`, `dateStrings: true`
+      (supaya `DATETIME`/`TIMESTAMP` tidak bergeser zona waktu), `multipleStatements: false`,
+      opsi TLS tetap diteruskan.
+    - `mapMariadbError()` — kode `ER_*`/errno (`1045`, `1049`, `1146`, `1062`, `1205`, `1213`,
+      `1290`, `1451`, `1452`) dan error jaringan (`ECONNREFUSED`, `ETIMEDOUT`, `ENOTFOUND`,
+      sertifikat TLS) dipetakan ke pesan Bahasa Indonesia; error asli tetap dikirim sebagai `cause`.
+    - `parseMariadbVersion()` — membuang awalan kompatibilitas `5.5.5-`
+      (`5.5.5-10.11.6-MariaDB-0+deb12u1` → `MariaDB 10.11.6`).
+    - `describeMariadbCapabilities()` — matriks fitur per versi (`supportsJsonType`,
+      `supportsCheckConstraints`, `supportsWindowFunctions`, `supportsSystemVersioning`,
+      `supportsReturning`, `hasSysSchema`, `supportsAtomicDdl`), disimpan per koneksi saat
+      `connect()` dan dihapus saat `disconnect()` lewat `getServerVersion()`/`getCapabilities()`.
+  - **16 unit test** dengan driver mysql2 palsu (tanpa server MariaDB): parsing versi, ambang
+    kapabilitas, opsi koneksi, pemetaan error, siklus connect/disconnect, delegasi query, dan
+    kegagalan akses ditolak.
+  - `MysqlAdapter` mendapat opsi `buildConnectionOptions` (dipakai adapter MariaDB, default tetap
+    `buildMysqlConnectionOptions`) dan kini menghormati `multipleStatements` dari penyusun opsi.
+- **Data Grid bersama (`apps/web/src/components/data-grid`)**: mengisi folder yang sebelumnya
+  kosong. `DataGrid.tsx` (header sticky + sorting 3 status, caption tipe, pilihan baris, skeleton,
+  empty/error state, kolom aksi, footer paginasi), `dataGridModel.ts` (logika murni sorting,
+  pencarian, paginasi, format sel), `useDataGrid.ts` (hook state sisi klien), `dataGridTypes.ts`,
+  dan **18 unit test**. Belum disambungkan ke halaman mana pun — disiapkan sebagai fondasi
+  Data Browser/Table Editor/hasil query (docs: `docs/architecture/SHARED_UI_PRIMITIVES.md`).
+- **Ikon engine (`apps/web/public/icons`)**: mengisi folder yang sebelumnya kosong dengan
+  `mariadb.svg`, `mysql.svg`, `postgresql.svg`, `sqlite.svg`, `mongodb.svg`, `redis.svg`,
+  `app-icon.svg`, dan `favicon.svg` (SVG murni, tanpa dependensi). Ditambah komponen inline
+  `EngineIcon` (`components/common/EngineIcon.tsx`) yang tetap tampil tanpa request jaringan dan
+  jatuh ke glyph database generik untuk engine tak dikenal.
+
+### Changed
+- **`connectionService`**: engine `mariadb` kini memakai `MariaDbAdapter` (engine `mysql` tetap
+  `MysqlAdapter`), sehingga profil MariaDB mendapat opsi koneksi, pesan error, dan deteksi
+  kapabilitas versi yang spesifik.
+- **`build:packages`**: ikut membangun `@datapro/adapter-mariadb`.
+- **Docs**: tambah `docs/adapters/MARIADB_ADAPTER.md` & `docs/architecture/SHARED_UI_PRIMITIVES.md`;
+  `ADAPTERS_AND_CONNECTIONS.md` memisahkan MySQL/TiDB dan MariaDB.
+
+## [0.25.0] - 2026-12-04
+
+### Added
+- **Google Fonts Self-Hosted (`apps/web/public/fonts`, `src/styles/index.css`, `index.html`)**:
+  - **Inter** (variable 400–700) untuk seluruh UI dan **JetBrains Mono** (variable 400–600) untuk
+    SQL/angka/monospace, diunduh dari Google Fonts sebagai `.woff2` subset **latin + latin-ext**
+    lalu disimpan lokal (total ~174 KB) sehingga aplikasi tetap **local-first tanpa request CDN**.
+  - `@font-face` + `font-display: swap` di `index.css`, token Tailwind v4 `--font-sans`/`--font-mono`
+    lewat `@theme`, `preload` di `index.html`, dan `font-feature-settings` Inter (`cv02`–`cv11`).
+- **Table Editor — Backend Baru (`apps/server/src/controllers/tableEditorController.ts`)**:
+  Endpoint DML/DDL aman (engine SQL) yang memvalidasi kolom terhadap metadata tabel:
+  - `POST /connections/:id/tables/:table/rows` — insert baris.
+  - `PATCH /connections/:id/tables/:table/rows` — update berdasarkan kunci (PK).
+  - `DELETE /connections/:id/tables/:table/rows` — hapus berdasarkan kunci.
+  - `POST /connections/:id/tables/:table/truncate` — kosongkan tabel (wajib `confirm: true`,
+    SQLite memakai `DELETE FROM`).
+  - `POST /connections/:id/tables/:table/columns`, `PATCH .../columns/:column`, `DELETE .../columns/:column`
+    — tambah/ubah/hapus kolom dengan pratinjau SQL dan penolakan kolom terakhir.
+  - Semua mutasi dicatat ke riwayat query dan memakai `utils/sqlIdentifier` (quote per dialek,
+    escape backslash MySQL) — UI tidak lagi merakit SQL sendiri.
+- **Table Editor — UI Baru (`/table-editor`, `features/table-editor/`)**:
+  Halaman editor baris & kolom: pemilih koneksi aktif/tabel, grid dengan badge `PK`, tipe &
+  `NOT NULL`/`UNIQUE`, pengurutan kolom, pencarian `LIKE`, paginasi, dialog tambah/edit baris
+  (nilai dikonversi sesuai tipe kolom), manajemen kolom, tombol kosongkan tabel, serta panel
+  "SQL terakhir dijalankan".
+- **Schema Diff — UI Baru (`/schema-diff`, `features/schema-diff/`)**:
+  Halaman pembanding struktur dua tabel (termasuk lintas koneksi) memakai endpoint
+  `POST /connections/:id/schema-diff`: ringkasan hitungan, daftar kolom ditambah/dihapus/berubah,
+  selisih indeks, pratinjau DDL dengan tombol salin, dan catatan engine berbeda.
+- **Saved Queries — UI Baru (`features/saved-queries/SavedQueriesDialog.tsx`)**:
+  Tombol **Saved Queries** di Query Workspace membuka dialog untuk menyimpan query aktif
+  (nama + tag), mencari/memuat ke editor, menjalankan langsung, dan menghapus — memakai backend
+  `/api/v1/saved-queries` yang sebelumnya belum punya UI.
+- **`features/backup-manager/`** (folder yang tadinya kosong) kini berisi komponen bersama
+  `backupFormatters.ts` (`formatBytes`, `formatBackupTimestamp`, `describeBackup`, `shortChecksum`)
+  dan `BackupVerifyBadge.tsx`, dipakai ulang oleh halaman **Backup & Restore** yang sudah ada.
+
+### Changed
+- **Navigasi & Routing**: `ROUTES` bertambah `TABLE_EDITOR` (`/table-editor`) dan `SCHEMA_DIFF`
+  (`/schema-diff`) — terdaftar di router (lazy + `requireAuthSession`), Feature Sidebar
+  (badge `NEW`), Command Palette, pemilih Split View, dan registry `SplitPanePageRenderer`.
+- **`services/apiClient.ts`**: `delete()` kini meneruskan `body` sehingga DELETE baris Table Editor
+  dapat mengirim kunci baris di body.
+- **`services/dataproService.ts`**: tambah `tableEditorService`, `savedQueryService`, dan
+  `schemaDiffService` beserta DTO baru di `types/api.ts`.
+
+### Fixed
+- **SQLite Adapter (`packages/adapters/sqlite/src/sqliteAdapter.ts`)**: query baca
+  (`SELECT`/`PRAGMA`/`EXPLAIN`) tanpa hasil kini mengembalikan result-set kosong, bukan baris
+  ringkasan DML `{ status: 'OK', rows_modified }`. Sebelumnya tabel kosong menampilkan baris palsu
+  di Data Browser/Table Editor dan test truncate/delete menjadi ambigu.
+
+## [0.24.0] - 2026-12-04
+
+### Added
+- **Lapisan Fondasi Server tahap 2: `decorators/` & `controllers/`**:
+  Dua folder backend terakhir yang sebelumnya hanya berisi `.gitkeep` kini terisi modul
+  produksi yang di-wire ke `bootstrap/app.ts`, dengan **32 test baru**
+  (total suite: 27 file / 114 test).
+- **`decorators/requestAuthDecorator.ts` — Sesi Sekali Resolusi**:
+  - `app.decorateRequest('authContext', null)` + hook `onRequest` mengisi sesi
+    terverifikasi ke `request.authContext`, sehingga route tidak lagi memanggil
+    `getAuthenticatedContext()` berulang.
+  - `hooks/authGuard.ts` dan `GET /auth/me` memakai `request.authContext` (dengan fallback
+    aman bila dekorator tidak terpasang).
+- **`decorators/replyEnvelopeDecorator.ts` — Envelope & Observability**:
+  - `reply.ok(data, meta?)` dan `reply.fail(error)` menyeragamkan respons sukses/gagal
+    (`{ success, data, meta? }` / envelope error terpusat).
+  - Setiap respons memperoleh `X-Request-Id` dan `X-Response-Time` (ms).
+- **`controllers/prdCompatibilityController.ts` — Endpoint Kompatibilitas PRD §14**:
+  - `GET /connections/:id/query/history` — riwayat query per koneksi. **Memperbaiki
+    `queryService.getHistory()` di web yang sebelumnya memanggil endpoint 404.**
+  - `POST /connections/:id/query/history` — pencatatan riwayat manual dari klien.
+  - `GET /connections/:id/databases/:database/metadata` — ringkasan tabel/view database.
+  - `GET /connections/:id/tables/:table/columns` — kolom + penanda `primaryKey`, `indexed`,
+    `unique`, dan daftar primary key.
+  - `GET /connections/:id/tables/:table/rows` — paginasi (`page`/`pageSize`), pengurutan
+    kolom yang tervalidasi (`sortBy`/`sortDir`), dan pencarian `LIKE` pada kolom teks;
+    query dibangun dengan identifier ter-quote sesuai dialek engine.
+- **`controllers/savedQueryController.ts` — Saved Queries**:
+  CRUD `GET/POST /saved-queries`, `PATCH/DELETE /saved-queries/:id`, filter
+  `connectionId`/`tag`/`search`, ditambah `POST /saved-queries/:id/run` yang menjalankan
+  query tersimpan (timeout + pembatalan) dan otomatis mencatat ke riwayat query.
+  Data disimpan di `storage/saved-queries.json`.
+- **`controllers/schemaDiffController.ts` — Schema Diff & DDL Preview**:
+  `POST /connections/:id/schema-diff` membandingkan dua tabel (termasuk lintas koneksi)
+  dan mengembalikan kolom `added`/`removed`/`changed`, selisih indeks & foreign key,
+  serta pratinjau DDL `ALTER TABLE` sesuai dialek target (PostgreSQL `ALTER COLUMN`,
+  MySQL/MariaDB `MODIFY COLUMN`, SQLite ditandai perlu rebuild). DDL hanya pratinjau,
+  tidak dieksekusi.
+- **`utils/sqlIdentifier.ts` — Quoting Identifier SQL Terpusat**:
+  `quoteIdentifier()`, `quoteQualifiedTable()`, `sqlStringLiteral()`, `buildLimitOffset()`,
+  `supportsSqlIdentifiers()`; mengenali dialek backtick (MySQL/MariaDB) vs kutip ganda
+  (PostgreSQL/SQLite), menolak identifier kosong/berkarakter kontrol, dan meng-escape
+  backslash untuk MySQL.
+
+### Changed
+- **`services/connectionService.ts`**: `getConnectedAdapter()` kini melempar `AppError`
+  terstruktur (`NOT_FOUND` untuk profil hilang, `CONFLICT` untuk koneksi belum
+  dihubungkan, `VALIDATION_ERROR` untuk adapter tidak aktif) sehingga status HTTP akurat
+  alih-alih 500 generik. Route lama tetap kompatibel karena masih menangkap `Error`.
+
+## [0.23.0] - 2026-12-04
+
+### Added
+- **Lapisan Fondasi Server: `errors/`, `middleware/`, `utils/` (tahap 1 dari 2)**:
+  Tiga folder backend yang sebelumnya hanya berisi `.gitkeep` kini terisi modul produksi
+  yang di-wire langsung ke `bootstrap/app.ts`, beserta **39 unit/integration test baru**
+  (total suite: 23 file / 82 test).
+- **`errors/appError.ts` + `errors/errorNormalizer.ts` — Hierarki & Normalisasi Error**:
+  - `AppError` dengan 16 kode mesin stabil (`VALIDATION_ERROR`, `NOT_FOUND`, `CONFLICT`,
+    `DATABASE_UNAVAILABLE`, `DATABASE_AUTH_FAILED`, `DATABASE_QUERY_FAILED`,
+    `RATE_LIMITED`, `CONFIGURATION_ERROR`, dst.) + factory (`badRequest`, `unauthorized`,
+    `csrfInvalid`, `conflict`, `rateLimited`, `queryFailed`, …).
+  - `normalizeError()` memetakan `ZodError` menjadi 400 berisi daftar `path` + `message`
+    per field, serta menerjemahkan kode driver database/errno menjadi pesan ramah pengguna:
+    MySQL/MariaDB (`ER_ACCESS_DENIED_ERROR`, `ER_DUP_ENTRY`, `ER_NO_SUCH_TABLE`,
+    `ER_PARSE_ERROR`), PostgreSQL SQLSTATE (`28P01`, `3D000`, `42P01`, `23505`, `42601`),
+    SQLite (`SQLITE_CONSTRAINT`, `SQLITE_BUSY`, `SQLITE_CANTOPEN`), MongoDB (`11000`, `18`),
+    dan errno Node (`ECONNREFUSED`, `ETIMEDOUT`, `ENOTFOUND`, `EACCES`, dll.).
+  - Envelope error seragam `{ success: false, code, message, details?, requestId }`;
+    stack trace tidak pernah dikirim ke klien, `requestId` memudahkan korelasi log.
+- **`middleware/securityHeaders.ts` — Header Keamanan Global**:
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+  `X-DNS-Prefetch-Control: off`, `X-Permitted-Cross-Domain-Policies: none`,
+  `Permissions-Policy` (kamera/mikrofon/geolokasi/payment/USB dimatikan), dan
+  `Cache-Control: no-store` + `Pragma: no-cache` untuk seluruh respons `/api/v1`.
+- **`middleware/apiRateLimiter.ts` — Rate Limiter API Dua Bucket**:
+  `SlidingWindowLimiter` per IP dengan bucket `default` (600/menit) dan `heavy`
+  (120/menit untuk eksekusi query, baca tabel, backup/restore, export/import, `fs/browse`,
+  runtime plugin). Respons `429 RATE_LIMITED` menyertakan `Retry-After`,
+  `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `X-RateLimit-Bucket`.
+  Login tetap memakai `LoginRateLimiter` khusus; bisa dimatikan via
+  `DATAPRO_RATE_LIMIT_ENABLED=false`.
+- **`middleware/remoteAccessGuard.ts` — Kebijakan Remote Access (PRD §7)**:
+  Server menolak start (fail-fast `CONFIGURATION_ERROR`) bila bind ke alamat non-loopback
+  sementara `allowNoPassword` aktif atau password kosong. Peringatan otomatis untuk
+  remote access tanpa TLS dan password plaintext. Override eksplisit:
+  `DATAPRO_ALLOW_INSECURE_REMOTE=true`.
+- **`utils/secretRedactor.ts` — Redaksi Kredensial Terpusat (PRD §7)**:
+  Membersihkan password/token/API key, kredensial pada URI (`postgres://user:***@host`),
+  query string, header `Authorization`/`Cookie`, dan blok private key PEM; `redactObject()`
+  melakukan deep-redact berdasarkan nama key. Dipakai oleh normalizer error dan opsi
+  `redact` logger Pino sehingga tidak ada kredensial plaintext di log.
+- **`utils/delimitedSerializer.ts` — Serializer CSV/TSV RFC 4180**:
+  Meng-escape delimiter, kutip ganda, dan line break di dalam sel; mendukung `nullValue`,
+  newline kustom, dan representasi aman untuk `Date`, `Buffer`, serta objek bersarang.
+
+### Changed
+- **Ekspor CSV/TSV (`routes/importExport.ts`)**: kini memakai `serializeDelimited()`.
+  Sebelumnya setiap sel CSV dibungkus `JSON.stringify()` (kutip ganda berlebih, `null`
+  menjadi `""`) dan sel TSV tidak di-escape sehingga tab/newline merusak kolom.
+- **Error handler global (`bootstrap/app.ts`)**: memakai `normalizeError()` +
+  `buildErrorBody()` dengan logging terstruktur per level, menggantikan handler generik
+  `REQUEST_ERROR` / `INTERNAL_SERVER_ERROR`.
+- **Logger (`bootstrap/app.ts`)**: mengaktifkan `redact` (header auth/cookie + field
+  `password`/`secret`/`token`/`sslKey`/`sshPassword`) dan mencatat temuan kebijakan
+  remote access saat startup.
+
+## [0.22.2] - 2026-12-04
+
+### Changed
+- **Brand Logo Pack & Favicon Transparan Tanpa Border (`BrandLogo.tsx`, `LoginPage.tsx`, `AboutPage.tsx`, `index.html`)**:
+  - Mengganti seluruh aset logo DataPro menggunakan 3 varian transparan baru hasil konversi ringan & tajam (`.webp` & multi-size `.ico`):
+    - **Horizontal (`datapro-logo-horizontal-light.webp` & `datapro-logo-horizontal-dark.webp`, ~10 KB)** di header sidebar `FeatureSidebar`.
+    - **Stacked (`datapro-logo-light.webp` & `datapro-logo-dark.webp`, ~14.7 KB)** di halaman `LoginPage` dan `AboutPage`.
+    - **Icon-Only (`datapro-icon.webp`, `datapro-icon-dark.webp` ~3.5 KB & `favicon.ico` ~6.9 KB)** untuk favicon tab browser mode terang & gelap.
+  - Menghapus seluruh border/kotak pembungkus di `BrandLogo.tsx`, `LoginPage.tsx`, dan `AboutPage.tsx` agar logo langsung menyatu rapi di atas latar belakang aplikasi.
+
+## [0.22.1] - 2026-12-04
+
+### Fixed
+- **Official `.ts` Plugin Entry (`plugins/official/erd-pro-exporter/server.ts`, `client.ts`)**:
+  - Melengkapi plugin resmi `erd-pro-exporter` dengan file `server.ts` dan `client.ts` langsung di dalam folder pluginnya (tidak lagi sekadar `plugin.json`), sehingga `GET /api/v1/plugins/runtime/erd-pro-exporter/overview` dan UI sandbox `<iframe sandbox="allow-scripts">` menghasilkan diagram `erDiagram` Mermaid dari koneksi aktif.
+- **Isolasi Storage Test Plugin Loader (`apps/server/src/services/pluginLoader.test.ts`)**:
+  - Memperbaiki konfigurasi `buildTestConfig` agar memakai `storage.dir` sementara sehingga tes tidak menulis status trust ke `storage/plugins.json` workspace.
+
+## [0.22.0] - 2026-12-04
+
+### Added
+- **Sandboxed Dynamic `.ts`/`.js` Plugin Loader (`pluginSecurityScanner.ts`, `pluginLoaderService.ts`, `SandboxedPluginHost.tsx`, `plugins/community/hello-db-stats/`)**:
+  - Mendukung pemuatan file kode `.ts`/`.js` (`entry.server` & `entry.client`) langsung dari folder plugin (`plugins/official/<id>/` & `plugins/community/<id>/`) dengan kompilasi `esbuild` terkunci di dalam folder plugin.
+  - Perlindungan anti-malware berlapis: static security scanner (`child_process`, `fs`, `process.env`, `eval`, `document.cookie`, dll.), SHA-256 `trustedHash` tamper detection, persetujuan zero-trust via `POST /api/v1/plugins/:id/trust`, eksekusi backend di `Worker` + `node:vm` (`strings: false, wasm: false`, timeout 2 detik), serta UI frontend di `<iframe sandbox="allow-scripts">` dengan jembatan RPC `postMessage`.
+  - Menambahkan contoh plugin TypeScript komunitas `plugins/community/hello-db-stats/` (`plugin.json`, `server.ts`, `client.ts`, nonaktif/untrusted secara default).
+
+### Changed
+- **Media `.gitignore` & Penolakan Format `.wav` (`datapro-admin-panel/.gitignore`, `pluginMusicService.ts`, `FloatingMusicPlayer.tsx`)**:
+  - Menambahkan aturan `.gitignore` untuk seluruh berkas audio/video (`*.mp3`, `*.mp4`, `*.wav`, `*.ogg`, `*.m4a`, `*.flac`, `*.webm`, `*.mkv`, `*.avi`) agar media tidak pernah masuk ke git.
+  - Menolak unggahan maupun berkas `.wav` di Music Player dengan pesan wajib konversi ke `.mp3` terlebih dahulu serta menampilkan daftar `unsupportedFiles` di drawer playlist.
+
 ## [0.21.1] - 2026-12-06
 
 ### Fixed

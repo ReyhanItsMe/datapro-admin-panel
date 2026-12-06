@@ -15,14 +15,14 @@ export function AboutPage() {
     <AppShell title="Tentang DataPro">
       <section className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#121212]">
         <div className="flex flex-col items-start gap-5 border-b border-neutral-200 pb-6 sm:flex-row sm:items-center dark:border-neutral-800">
-          <BrandLogo variant="stacked" className="h-24 w-24 shrink-0 p-1" />
+          <BrandLogo variant="stacked" className="h-20 w-auto shrink-0" />
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-semibold text-neutral-950 dark:text-white">
                 DataPro Admin Panel
               </h2>
               <span className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-medium dark:border-neutral-800 dark:bg-[#181818]">
-                v0.21.1
+                v0.27.0
               </span>
               <span className="rounded-md bg-neutral-950 px-2 py-0.5 text-[11px] font-medium text-white dark:bg-white dark:text-neutral-950">
                 Community Edition

@@ -7,7 +7,7 @@ DataPro Admin Panel uses an asymmetric dual-sidebar workspace shell (`apps/web/s
 ## Components
 
 - `apps/web/src/components/sidebar/DatabaseSidebar.tsx` — **Left Sidebar**: phpMyAdmin-style collapsible tree of database connections, databases, tables, and views (currently backed by dummy data in `apps/web/src/features/database-explorer/mockDatabaseTree.ts`). Supports instant search filtering and smooth open/close accordion animations.
-- `apps/web/src/components/sidebar/FeatureSidebar.tsx` — **Right Sidebar**: Feature & page navigator aligned with PRD Section 6 (`Dashboard`, `Koneksi`, `Database Explorer`, `Query Workspace`, `Data Browser`, `Structure Manager`, `Users & Permissions`, `Import & Export`, `Backup & Restore`, `Monitoring`, `Plugins`, `Pengaturan`, `Halaman Login`), plus theme selector and user profile.
+- `apps/web/src/components/sidebar/FeatureSidebar.tsx` — **Right Sidebar**: Feature & page navigator aligned with PRD Section 6 (`Dashboard`, `Koneksi`, `Database Explorer`, `Query Workspace`, `Data Browser`, `Structure Manager`, `Table Editor`, `Schema Diff`, `Users & Permissions`, `Import & Export`, `Backup & Restore`, `Monitoring`, `Plugins`, `Pengaturan`, `Halaman Login`), plus theme selector and user profile.
 - `apps/web/src/components/header/TopHeader.tsx` — **Top Header**:
   - **Left** (beside page title): Directional arrow toggle (`ArrowRight` when Left Sidebar is closed to open it; `ArrowLeft` when open to close it).
   - **Right**: Device/theme toggle and Hamburger (`Menu` / `X`) toggle for the Right Sidebar (notification icon removed).

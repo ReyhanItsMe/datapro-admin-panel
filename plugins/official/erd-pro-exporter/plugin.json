@@ -5,5 +5,9 @@
   "description": "Menyediakan rendering relasi FK dan inspeksi struktur tabel lintas dialek SQL.",
   "permissions": ["metadata:read", "ui:structure-erd"],
   "compatible": true,
-  "enabled": true
+  "enabled": true,
+  "entry": {
+    "server": "server.ts",
+    "client": "client.ts"
+  }
 }

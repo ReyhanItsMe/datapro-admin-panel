@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="SQLite" width="48" height="48">
+  <title>SQLite</title>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="#0F80CC" fill-opacity="0.12"/>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="none" stroke="#0F80CC" stroke-opacity="0.35" stroke-width="1.5"/>
+  <g fill="none" stroke="#0F80CC" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="13" y="9" width="22" height="17" rx="4"/>
+    <path d="M19 35h10"/>
+    <path d="M24 26v9"/>
+    <path d="M18 15h6"/>
+    <path d="M18 20h12"/>
+  </g>
+  <text x="24" y="40" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="8" font-weight="600" fill="#0F80CC">SQLite</text>
+</svg>

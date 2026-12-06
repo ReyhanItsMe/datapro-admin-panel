@@ -82,6 +82,26 @@ const dataBrowserRoute = createRoute({
   ),
 })
 
+const tableEditorRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: ROUTES.TABLE_EDITOR,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/table-editor/TableEditorPage'),
+    'TableEditorPage',
+  ),
+})
+
+const schemaDiffRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: ROUTES.SCHEMA_DIFF,
+  beforeLoad: requireAuthSession,
+  component: lazyRouteComponent(
+    () => import('../pages/schema-diff/SchemaDiffPage'),
+    'SchemaDiffPage',
+  ),
+})
+
 const structureRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: ROUTES.STRUCTURE,
@@ -169,6 +189,8 @@ export const routeTree = rootRoute.addChildren([
   explorerRoute,
   queryWorkspaceRoute,
   dataBrowserRoute,
+  tableEditorRoute,
+  schemaDiffRoute,
   structureRoute,
   usersRoute,
   importExportRoute,

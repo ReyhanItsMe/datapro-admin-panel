@@ -38,6 +38,7 @@ import {
   Play,
   Plus,
   Server,
+  BookMarked,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -52,6 +53,7 @@ import {
 } from '../../components/forms/CustomSelect'
 import { CustomTabs } from '../../components/navigation/CustomTabs'
 import { useConnectionStore } from '../../features/connection-manager/connectionStore'
+import { SavedQueriesDialog } from '../../features/saved-queries/SavedQueriesDialog'
 import {
   useQueryWorkspaceStore,
   type QueryTabItem,
@@ -240,6 +242,7 @@ export function QueryEditorPage() {
 
   // Visual Query Builder state
   const [builderOpen, setBuilderOpen] = useState(false)
+  const [savedQueriesOpen, setSavedQueriesOpen] = useState(false)
   const [vbTable, setVbTable] = useState('')
   const [vbColumns, setVbColumns] = useState<string[]>([])
   const [vbSelectedCols, setVbSelectedCols] = useState<string[]>([])
@@ -919,6 +922,15 @@ export function QueryEditorPage() {
 
           <button
             type="button"
+            onClick={() => setSavedQueriesOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            <BookMarked className="h-3.5 w-3.5" />
+            Saved Queries
+          </button>
+
+          <button
+            type="button"
             onClick={handleFormatSql}
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 px-3 py-2 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
@@ -1348,6 +1360,15 @@ export function QueryEditorPage() {
         title="Konfirmasi Operasi Destruktif"
         description="Query mengandung perintah DROP, TRUNCATE, atau DELETE. Pastikan query sudah diperiksa sebelum dijalankan."
         confirmLabel="Tetap Jalankan"
+      />
+
+      <SavedQueriesDialog
+        open={savedQueriesOpen}
+        onClose={() => setSavedQueriesOpen(false)}
+        connectionId={activeConnection?.id}
+        database={activeDatabase}
+        currentSql={activeTab?.sqlText ?? ''}
+        onLoadSql={(nextSql) => updateActiveSql(nextSql)}
       />
     </AppShell>
   )

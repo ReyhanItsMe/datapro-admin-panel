@@ -9,6 +9,7 @@ import {
   Server,
   UploadCloud,
 } from 'lucide-react'
+import { DataGrid } from '../../components/data-grid/DataGrid'
 import { CustomCheckbox } from '../../components/forms/CustomCheckbox'
 import {
   CustomSelect,
@@ -780,33 +781,22 @@ export function ImportExportPage() {
                           ) : null}
                         </div>
                       </div>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[11px]">
-                          <thead className="border-b border-neutral-200 font-mono text-neutral-500 dark:border-neutral-800">
-                            <tr>
-                              {fileCols.map((c) => (
-                                <th key={c} className="px-2.5 py-1.5">
-                                  {c}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                            {selectedFile.previewRows.map((r, rIdx) => (
-                              <tr key={rIdx}>
-                                {fileCols.map((c) => (
-                                  <td
-                                    key={c}
-                                    className="max-w-[160px] truncate px-2.5 py-1.5 font-mono text-neutral-700 dark:text-neutral-300"
-                                  >
-                                    {String(r[c] ?? '')}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                      <DataGrid<Record<string, unknown>>
+                        columns={fileCols.map((column) => ({
+                          id: column,
+                          header: column,
+                          accessor: (row) => row[column],
+                          render: (row) => (
+                            <span className="block max-w-[160px] truncate font-mono">
+                              {String(row[column] ?? '')}
+                            </span>
+                          ),
+                        }))}
+                        rows={selectedFile.previewRows as Record<string, unknown>[]}
+                        getRowId={(_row, index) => `preview-${index}`}
+                        density="compact"
+                        emptyTitle="File tidak memiliki baris data"
+                      />
                     </div>
                   )
                 })()

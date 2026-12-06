@@ -42,7 +42,9 @@ export function createAuthPreHandler(getConfig: () => RuntimeConfig) {
     reply: FastifyReply,
   ) {
     const config = getConfig()
-    const authCtx = getAuthenticatedContext(request, config)
+    // `request.authContext` diisi `decorators/requestAuthDecorator.ts`;
+    // fallback menjaga kompatibilitas bila dekorator belum terpasang.
+    const authCtx = request.authContext ?? getAuthenticatedContext(request, config)
     if (!authCtx) {
       return reply.status(401).send({
         success: false,

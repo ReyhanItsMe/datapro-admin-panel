@@ -39,6 +39,12 @@ export interface MysqlDriver {
 export interface MysqlAdapterOptions {
   engine?: Extract<DatabaseEngineId, 'mysql' | 'mariadb'>
   driver?: MysqlDriver
+  /**
+   * Penyusun opsi koneksi alternatif. Dipakai adapter MariaDB
+   * (`@datapro/adapter-mariadb`) untuk menambal default dialek MariaDB
+   * (charset utf8mb4, `dateStrings`, `multipleStatements: false`).
+   */
+  buildConnectionOptions?: (config: ConnectionConfig) => ConnectionOptions
 }
 
 interface ActiveMysqlSession {
@@ -141,6 +147,9 @@ function extractErrorMessage(error: unknown, fallback: string): string {
 export class MysqlAdapter implements DatabaseAdapter {
   readonly engine: DatabaseEngineId
   private readonly driver: MysqlDriver
+  private readonly buildConnectionOptions: (
+    config: ConnectionConfig,
+  ) => ConnectionOptions
   private readonly sessions = new Map<string, ActiveMysqlSession>()
 
   constructor(options: MysqlAdapterOptions = {}) {
@@ -149,6 +158,8 @@ export class MysqlAdapter implements DatabaseAdapter {
       createConnection: (opts) => mysql.createConnection(opts),
       createPool: (opts) => mysql.createPool(opts),
     }
+    this.buildConnectionOptions =
+      options.buildConnectionOptions ?? buildMysqlConnectionOptions
   }
 
   private getSession(connectionId: string): ActiveMysqlSession {
@@ -178,7 +189,7 @@ export class MysqlAdapter implements DatabaseAdapter {
 
     try {
       conn = await this.driver.createConnection(
-        buildMysqlConnectionOptions(config),
+        this.buildConnectionOptions(config),
       )
       const [verRows] = await conn.query<RowDataPacket[]>(
         'SELECT VERSION() AS version',
@@ -224,13 +235,13 @@ export class MysqlAdapter implements DatabaseAdapter {
       this.sessions.delete(config.id)
     }
 
-    const baseOpts = buildMysqlConnectionOptions(config)
+    const baseOpts = this.buildConnectionOptions(config)
     const pool = this.driver.createPool({
       ...baseOpts,
       waitForConnections: true,
       connectionLimit: 5,
       queueLimit: 0,
-      multipleStatements: true,
+      multipleStatements: baseOpts.multipleStatements ?? true,
     })
 
     try {

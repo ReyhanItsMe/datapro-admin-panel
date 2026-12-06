@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="MongoDB" width="48" height="48">
+  <title>MongoDB</title>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="#116149" fill-opacity="0.12"/>
+  <rect x="2" y="2" width="44" height="44" rx="12" fill="none" stroke="#116149" stroke-opacity="0.35" stroke-width="1.5"/>
+  <g fill="none" stroke="#116149" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M24 8c5 4.5 7.5 9 7.5 13.5S29 30 24 33c-5-3-7.5-7-7.5-11.5S19 12.5 24 8Z"/>
+    <path d="M24 8v25"/>
+    <path d="M21 33h6"/>
+  </g>
+  <text x="24" y="40" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="8" font-weight="600" fill="#116149">MongoDB</text>
+</svg>

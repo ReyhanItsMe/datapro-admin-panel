@@ -7,6 +7,7 @@ interface PluginStoreState {
   loading: boolean
   loaded: boolean
   loadPlugins: (force?: boolean) => Promise<PluginManifestDto[]>
+  trustPlugin: (id: string) => Promise<PluginManifestDto>
   togglePlugin: (id: string, enabled: boolean) => Promise<PluginManifestDto>
   registerPlugin: (payload: {
     id: string
@@ -35,6 +36,13 @@ export const usePluginStore = create<PluginStoreState>()((set, get) => ({
       set({ loading: false })
       return get().plugins
     }
+  },
+  trustPlugin: async (id) => {
+    const updated = await pluginsService.trust(id)
+    set((state) => ({
+      plugins: state.plugins.map((p) => (p.id === id ? updated : p)),
+    }))
+    return updated
   },
   togglePlugin: async (id, enabled) => {
     const updated = await pluginsService.toggle(id, enabled)

@@ -5,12 +5,14 @@ import {
   Blocks,
   Columns3,
   FolderTree,
+  GitCompareArrows,
   Info,
   LayoutGrid,
   Server,
   Settings,
   Shield,
   TableProperties,
+  Table2,
   Terminal,
 } from 'lucide-react'
 import { ROUTES, type AppRoutePath } from '../../router/routes'
@@ -23,6 +25,8 @@ export const SPLIT_PAGE_OPTIONS: SelectOption<AppRoutePath>[] = [
   { value: ROUTES.QUERY_WORKSPACE, label: 'Query Workspace', icon: Terminal },
   { value: ROUTES.DATA_BROWSER, label: 'Data Browser', icon: TableProperties },
   { value: ROUTES.STRUCTURE, label: 'Structure Manager', icon: Columns3 },
+  { value: ROUTES.TABLE_EDITOR, label: 'Table Editor', icon: Table2 },
+  { value: ROUTES.SCHEMA_DIFF, label: 'Schema Diff', icon: GitCompareArrows },
   { value: ROUTES.USERS, label: 'Users & Permissions', icon: Shield },
   {
     value: ROUTES.IMPORT_EXPORT,

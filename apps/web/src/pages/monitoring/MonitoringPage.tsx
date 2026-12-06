@@ -11,6 +11,8 @@ import {
   Terminal,
   Trash2,
 } from 'lucide-react'
+import { DataGrid } from '../../components/data-grid/DataGrid'
+import type { DataGridColumn } from '../../components/data-grid/dataGridTypes'
 import {
   CustomSelect,
   type SelectOption,
@@ -19,7 +21,10 @@ import { CustomTabs } from '../../components/navigation/CustomTabs'
 import { AppShell } from '../../layouts/AppShell'
 import { monitoringService } from '../../services/dataproService'
 import { useToastStore } from '../../stores/toastStore'
-import type { MonitoringSnapshotDto } from '../../types/api'
+import type {
+  MonitoringSessionEntryDto,
+  MonitoringSnapshotDto,
+} from '../../types/api'
 
 type MonitoringTab = 'sessions' | 'logs'
 
@@ -73,6 +78,56 @@ function buildSparklinePoints(
     })
     .join(' ')
 }
+
+/** Kolom tabel sesi aktif (DataGrid bersama). */
+const SESSION_COLUMNS: DataGridColumn<MonitoringSessionEntryDto>[] = [
+  {
+    id: 'connection',
+    header: 'Koneksi',
+    accessor: (session) => session.connectionName,
+    render: (session) => (
+      <span className="font-medium text-neutral-950 dark:text-white">
+        {session.connectionName}{' '}
+        <span className="ml-1 rounded border border-neutral-200 px-1 py-0.5 text-[10px] uppercase dark:border-neutral-800">
+          {session.engine}
+        </span>
+      </span>
+    ),
+  },
+  {
+    id: 'sessionId',
+    header: 'Session',
+    accessor: (session) => session.sessionId,
+    render: (session) => <span className="font-mono">{session.sessionId}</span>,
+  },
+  {
+    id: 'user',
+    header: 'User',
+    accessor: (session) => session.user,
+    render: (session) => <span className="font-mono">{session.user}</span>,
+  },
+  {
+    id: 'database',
+    header: 'Database',
+    accessor: (session) => session.database,
+    render: (session) => <span className="font-mono">{session.database}</span>,
+  },
+  {
+    id: 'state',
+    header: 'State',
+    accessor: (session) => session.state,
+  },
+  {
+    id: 'command',
+    header: 'Query / Command',
+    accessor: (session) => session.command,
+    render: (session) => (
+      <span className="block max-w-xs truncate font-mono text-neutral-600 dark:text-neutral-400">
+        {session.command || '-'}
+      </span>
+    ),
+  },
+]
 
 export function MonitoringPage() {
   const pushToast = useToastStore((state) => state.pushToast)
@@ -559,38 +614,16 @@ export function MonitoringPage() {
 
         {tab === 'sessions' ? (
           snapshot && snapshot.sessions.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-neutral-200 text-[11px] text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400">
-                  <tr>
-                    <th className="px-4 py-3">Koneksi</th>
-                    <th className="px-4 py-3">Session</th>
-                    <th className="px-4 py-3">User</th>
-                    <th className="px-4 py-3">Database</th>
-                    <th className="px-4 py-3">State</th>
-                    <th className="px-4 py-3">Query / Command</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {snapshot.sessions.map((s, idx) => (
-                    <tr key={`${s.connectionId}-${s.sessionId}-${idx}`}>
-                      <td className="px-4 py-2.5 font-medium text-neutral-950 dark:text-white">
-                        {s.connectionName}{' '}
-                        <span className="ml-1 rounded border border-neutral-200 px-1 py-0.5 text-[10px] uppercase dark:border-neutral-800">
-                          {s.engine}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono">{s.sessionId}</td>
-                      <td className="px-4 py-2.5 font-mono">{s.user}</td>
-                      <td className="px-4 py-2.5 font-mono">{s.database}</td>
-                      <td className="px-4 py-2.5">{s.state}</td>
-                      <td className="max-w-xs truncate px-4 py-2.5 font-mono text-neutral-600 dark:text-neutral-400">
-                        {s.command || '-'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="p-3">
+              <DataGrid<MonitoringSessionEntryDto>
+                columns={SESSION_COLUMNS}
+                rows={snapshot.sessions}
+                getRowId={(session, index) =>
+                  `${session.connectionId}-${session.sessionId}-${index}`
+                }
+                density="compact"
+                emptyTitle="Tidak ada sesi aktif"
+              />
             </div>
           ) : (
             <div className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">

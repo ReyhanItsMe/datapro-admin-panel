@@ -50,7 +50,8 @@ export function registerAuthRoutes(
 
   app.get('/api/v1/auth/me', async (request) => {
     const config = getConfig()
-    const authCtx = getAuthenticatedContext(request, config)
+    // Sesi sudah diresolusi sekali oleh `requestAuthDecorator`.
+    const authCtx = request.authContext ?? getAuthenticatedContext(request, config)
     const authPolicy = buildAuthPolicy(config)
 
     if (!authCtx) {

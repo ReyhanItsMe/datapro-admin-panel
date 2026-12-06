@@ -16,9 +16,15 @@ export interface MusicTrackRecord {
   streamUrl: string
 }
 
+export interface UnsupportedAudioFile {
+  filename: string
+  reason: string
+}
+
 export interface MusicTrackListResult {
   tracksDir: string
   tracks: MusicTrackRecord[]
+  unsupportedFiles: UnsupportedAudioFile[]
 }
 
 const RELATIVE_TRACKS_DIR = 'plugins/official/music-player/tracks'
@@ -45,6 +51,11 @@ function assertExistingSafeMp3Filename(rawName: string): string {
   ) {
     throw new Error('Nama file MP3 tidak valid.')
   }
+  if (trimmed.toLowerCase().endsWith('.wav')) {
+    throw new Error(
+      'Format .wav tidak didukung. Silakan konversi file ke .mp3 terlebih dahulu.',
+    )
+  }
   if (!trimmed.toLowerCase().endsWith('.mp3')) {
     throw new Error('Hanya file berformat .mp3 yang didukung.')
   }
@@ -57,6 +68,11 @@ function sanitizeUploadMp3Filename(rawName: string): string {
     throw new Error('Nama file MP3 tidak valid.')
   }
   const safe = base.replace(/[/\\:*?"<>|\0]+/g, '_').trim()
+  if (safe.toLowerCase().endsWith('.wav')) {
+    throw new Error(
+      'Format .wav tidak didukung. Silakan konversi file ke .mp3 terlebih dahulu.',
+    )
+  }
   if (!safe.toLowerCase().endsWith('.mp3')) {
     throw new Error('Hanya file berformat .mp3 yang didukung.')
   }
@@ -134,6 +150,21 @@ export class PluginMusicService {
       .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.mp3'))
       .sort((a, b) => a.name.localeCompare(b.name))
 
+    const unsupportedFiles: UnsupportedAudioFile[] = entries
+      .filter(
+        (e) =>
+          e.isFile() &&
+          !e.name.startsWith('.') &&
+          !e.name.toLowerCase().endsWith('.mp3'),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((e) => ({
+        filename: e.name,
+        reason: e.name.toLowerCase().endsWith('.wav')
+          ? 'Format .wav tidak didukung — konversi ke .mp3 terlebih dahulu.'
+          : 'Hanya format .mp3 yang didukung.',
+      }))
+
     const tracks = await Promise.all(
       mp3Entries.map((entry) => {
         const fullPath = path.join(dir, entry.name)
@@ -145,6 +176,7 @@ export class PluginMusicService {
     return {
       tracksDir: RELATIVE_TRACKS_DIR,
       tracks,
+      unsupportedFiles,
     }
   }
 

@@ -2,7 +2,7 @@
 
 Universal, local-first, cross-platform database administration platform.
 
-**Current Version:** `0.21.1`  
+**Current Version:** `0.27.0`  
 **Architecture:** Modular Monolith (npm Workspaces)
 
 ## Workspace Layout
@@ -14,7 +14,7 @@ Universal, local-first, cross-platform database administration platform.
 - `packages/shared` (`@datapro/shared`) — Shared constants, schemas, types, and utilities
 - `packages/security` (`@datapro/security`) — Authentication, CSRF, encryption, and credential vault
 - `packages/ui` (`@datapro/ui`) — Shared UI primitives and themes
-- `packages/adapters/*` — Database adapters (`mysql`, `mariadb`, `postgresql`, `sqlite`, `mongodb`, `redis`)
+- `packages/adapters/*` — Database adapters (`mysql`, `mariadb`, `postgresql`, `sqlite`, `mongodb`, `redis`) — MariaDB punya adapter sendiri sejak `v0.26.0` (`docs/adapters/MARIADB_ADAPTER.md`)
 - `packages/backup`, `packages/import-export`, `packages/monitoring` — Supporting domain modules
 - `configs/` — Shared TypeScript, ESLint, and Vitest configurations
 - `docs/` — Architecture, API, adapter, plugin, security, roadmap, and development docs

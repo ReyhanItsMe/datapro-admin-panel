@@ -108,7 +108,7 @@ export function LoginPage() {
         <div className="rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm dark:border-neutral-800 dark:bg-[#121212]">
           {/* Logo DataPro di atas */}
           <div className="mb-6 flex flex-col items-center text-center">
-            <BrandLogo variant="stacked" className="h-28 w-28 p-1 shadow-xs" />
+            <BrandLogo variant="stacked" className="h-24 w-auto" />
             <h1 className="mt-4 text-lg font-semibold tracking-tight text-neutral-950 dark:text-white">
               Masuk ke DataPro
             </h1>

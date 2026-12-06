@@ -2,6 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { resolveConfigPath, type RuntimeConfig } from '../config/authConfig.js'
 import { monitoringService } from './monitoringService.js'
+import {
+  scanPluginDirectory,
+  type PluginEntryConfig,
+  type PluginSecurityReport,
+} from './pluginSecurityScanner.js'
 import { resolveStorageDir } from './settingsService.js'
 
 export interface PluginManifestRecord {
@@ -16,6 +21,11 @@ export interface PluginManifestRecord {
   pluginDir?: string
   widget?: string
   tracksDir?: string
+  entry?: PluginEntryConfig
+  trusted?: boolean
+  trustedHash?: string
+  integrityMismatch?: boolean
+  security?: PluginSecurityReport
 }
 
 export interface RegisterPluginInput {
@@ -37,6 +47,7 @@ const DEFAULT_BUILTIN_PLUGINS: PluginManifestRecord[] = [
     compatible: true,
     enabled: true,
     source: 'builtin',
+    trusted: true,
   },
   {
     id: 'schema-inspector',
@@ -48,6 +59,7 @@ const DEFAULT_BUILTIN_PLUGINS: PluginManifestRecord[] = [
     compatible: true,
     enabled: true,
     source: 'builtin',
+    trusted: true,
   },
   {
     id: 'query-audit-logger',
@@ -59,6 +71,7 @@ const DEFAULT_BUILTIN_PLUGINS: PluginManifestRecord[] = [
     compatible: true,
     enabled: true,
     source: 'builtin',
+    trusted: true,
   },
   {
     id: 'nosql-bridge',
@@ -70,6 +83,7 @@ const DEFAULT_BUILTIN_PLUGINS: PluginManifestRecord[] = [
     compatible: true,
     enabled: true,
     source: 'builtin',
+    trusted: true,
   },
 ]
 
@@ -78,16 +92,56 @@ export class PluginService {
     return path.join(resolveStorageDir(config), 'plugins.json')
   }
 
+  resolvePluginRootAbs(plugin: PluginManifestRecord): string | null {
+    if (!plugin.pluginDir) return null
+    const rootDir = path.dirname(resolveConfigPath())
+    const resolved = path.resolve(rootDir, plugin.pluginDir)
+    const pluginsRoot = path.resolve(rootDir, 'plugins')
+    if (!resolved.startsWith(`${pluginsRoot}${path.sep}`)) {
+      return null
+    }
+    return resolved
+  }
+
   private parseManifestFile(
     manifestPath: string,
     folder: 'official' | 'community',
     pluginDir: string,
+    pluginDirAbs: string,
   ): PluginManifestRecord | null {
     try {
       const parsed = JSON.parse(
         fs.readFileSync(manifestPath, 'utf8'),
       ) as Partial<PluginManifestRecord>
       if (!parsed.id || !parsed.name || !parsed.version) return null
+
+      const rawEntry = parsed.entry
+      const entry: PluginEntryConfig | undefined =
+        rawEntry && typeof rawEntry === 'object'
+          ? {
+              ...(typeof rawEntry.server === 'string' && rawEntry.server.trim()
+                ? { server: rawEntry.server.trim() }
+                : {}),
+              ...(typeof rawEntry.client === 'string' && rawEntry.client.trim()
+                ? { client: rawEntry.client.trim() }
+                : {}),
+            }
+          : undefined
+
+      const hasCodeEntry = Boolean(entry?.server || entry?.client)
+      const security = hasCodeEntry
+        ? scanPluginDirectory(pluginDirAbs, entry)
+        : undefined
+
+      const isOfficialSafe =
+        folder === 'official' && (!security || security.safe)
+      const defaultEnabled =
+        hasCodeEntry && folder === 'community'
+          ? false
+          : security && !security.safe
+            ? false
+            : parsed.enabled !== false
+
       return {
         id: String(parsed.id),
         name: String(parsed.name),
@@ -97,13 +151,16 @@ export class PluginService {
           ? parsed.permissions.map(String)
           : [],
         compatible: parsed.compatible !== false,
-        enabled: parsed.enabled !== false,
+        enabled: defaultEnabled,
         source: folder,
         pluginDir,
         ...(typeof parsed.widget === 'string' ? { widget: parsed.widget } : {}),
         ...(typeof parsed.tracksDir === 'string'
           ? { tracksDir: parsed.tracksDir }
           : {}),
+        ...(hasCodeEntry ? { entry } : {}),
+        ...(security ? { security } : {}),
+        trusted: isOfficialSafe || !hasCodeEntry,
       }
     } catch {
       return null
@@ -135,6 +192,7 @@ export class PluginService {
             manifestFile,
             folder,
             `plugins/${folder}/${entry.name}`,
+            subDir,
           )
           if (record && !seenIds.has(record.id)) {
             seenIds.add(record.id)
@@ -142,7 +200,7 @@ export class PluginService {
           }
         }
 
-        // 2. Fallback for any legacy standalone *.json manifest
+        // 2. Fallback for legacy standalone *.json manifests (manifest-only, no code execution)
         for (const entry of entries) {
           if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) {
             continue
@@ -151,8 +209,9 @@ export class PluginService {
             path.join(dir, entry.name),
             folder,
             `plugins/${folder}`,
+            dir,
           )
-          if (record && !seenIds.has(record.id)) {
+          if (record && !record.entry && !seenIds.has(record.id)) {
             seenIds.add(record.id)
             results.push(record)
           }
@@ -182,11 +241,53 @@ export class PluginService {
       const stored = raw as PluginManifestRecord[]
       const merged: PluginManifestRecord[] = baseList.map((base) => {
         const saved = stored.find((s) => s.id === base.id)
-        return saved ? { ...base, enabled: Boolean(saved.enabled) } : { ...base }
+        if (!saved) return { ...base }
+
+        const hasCode = Boolean(base.entry?.server || base.entry?.client)
+        if (!hasCode) {
+          return {
+            ...base,
+            enabled: Boolean(saved.enabled),
+            trusted: true,
+          }
+        }
+
+        if (base.security && !base.security.safe) {
+          return {
+            ...base,
+            enabled: false,
+            trusted: false,
+          }
+        }
+
+        if (base.source === 'official') {
+          return {
+            ...base,
+            enabled: Boolean(saved.enabled),
+            trusted: true,
+          }
+        }
+
+        // Community code plugin: must match saved trustedHash
+        const currentHash = base.security?.codeHash
+        const savedHash = saved.trustedHash
+        const hashMatches = Boolean(
+          saved.trusted && currentHash && savedHash && currentHash === savedHash,
+        )
+        const tampered = Boolean(saved.trusted && savedHash && currentHash !== savedHash)
+
+        return {
+          ...base,
+          trusted: hashMatches,
+          ...(savedHash ? { trustedHash: savedHash } : {}),
+          ...(tampered ? { integrityMismatch: true } : {}),
+          enabled: hashMatches ? Boolean(saved.enabled) : false,
+        }
       })
+
       for (const item of stored) {
         if (!merged.some((m) => m.id === item.id)) {
-          merged.push({ ...item, source: 'custom' })
+          merged.push({ ...item, source: 'custom', trusted: true })
         }
       }
       return merged
@@ -201,11 +302,56 @@ export class PluginService {
   ): void {
     const filePath = this.getPluginsFile(config)
     fs.mkdirSync(path.dirname(filePath), { recursive: true })
-    fs.writeFileSync(filePath, `${JSON.stringify(plugins, null, 2)}\n`, 'utf8')
+    const compact = plugins.map((p) => ({
+      id: p.id,
+      name: p.name,
+      version: p.version,
+      description: p.description,
+      permissions: p.permissions,
+      compatible: p.compatible,
+      enabled: p.enabled,
+      source: p.source,
+      ...(p.trusted ? { trusted: true } : {}),
+      ...(p.trustedHash ? { trustedHash: p.trustedHash } : {}),
+    }))
+    fs.writeFileSync(filePath, `${JSON.stringify(compact, null, 2)}\n`, 'utf8')
   }
 
   list(config: RuntimeConfig): PluginManifestRecord[] {
     return this.readState(config)
+  }
+
+  getById(config: RuntimeConfig, pluginId: string): PluginManifestRecord | null {
+    return this.readState(config).find((p) => p.id === pluginId) ?? null
+  }
+
+  trust(config: RuntimeConfig, pluginId: string): PluginManifestRecord | null {
+    const plugins = this.readState(config)
+    const idx = plugins.findIndex((p) => p.id === pluginId)
+    if (idx === -1) return null
+
+    const target = plugins[idx]
+    if (target.security && !target.security.safe) {
+      throw new Error(
+        `Plugin "${target.name}" diblokir oleh Security Scanner: ${target.security.criticalIssues[0] ?? 'terdapat pola kode berisiko.'}`,
+      )
+    }
+
+    const updated: PluginManifestRecord = {
+      ...target,
+      trusted: true,
+      trustedHash: target.security?.codeHash,
+      integrityMismatch: false,
+      enabled: true,
+    }
+    plugins[idx] = updated
+    this.writeState(config, plugins)
+    monitoringService.recordLog(
+      'info',
+      'plugins',
+      `Plugin "${updated.name}" diaudit & di-trust (hash ${updated.trustedHash?.slice(0, 12) ?? 'static'}).`,
+    )
+    return updated
   }
 
   toggle(
@@ -217,7 +363,24 @@ export class PluginService {
     const idx = plugins.findIndex((p) => p.id === pluginId)
     if (idx === -1) return null
 
-    const updated = { ...plugins[idx], enabled }
+    const target = plugins[idx]
+    if (enabled && target.security && !target.security.safe) {
+      throw new Error(
+        `Plugin "${target.name}" diblokir oleh Security Scanner: ${target.security.criticalIssues[0] ?? 'terdapat kode berbahaya.'}`,
+      )
+    }
+
+    if (
+      enabled &&
+      (target.entry?.server || target.entry?.client) &&
+      !target.trusted
+    ) {
+      throw new Error(
+        `Plugin "${target.name}" mengandung kode eksekusi dan wajib melalui persetujuan Trust terlebih dahulu.`,
+      )
+    }
+
+    const updated = { ...target, enabled }
     plugins[idx] = updated
     this.writeState(config, plugins)
     monitoringService.recordLog(
@@ -250,6 +413,7 @@ export class PluginService {
       compatible: true,
       enabled: true,
       source: 'custom',
+      trusted: true,
     }
 
     plugins.push(created)

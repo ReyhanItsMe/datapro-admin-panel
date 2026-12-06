@@ -30,6 +30,17 @@ import type {
   ServerImportResultDto,
   MusicTrackDto,
   MusicTrackListDto,
+  RowKeyDto,
+  SavedQueryDto,
+  SavedQueryInputDto,
+  SavedQueryRunResultDto,
+  SchemaDiffDto,
+  SchemaDiffTableRefDto,
+  TableCellValue,
+  TableColumnsDto,
+  TableMutationResultDto,
+  TableRowsDto,
+  TableRowsQueryDto,
   SystemHealthDto,
   SystemInfoDto,
   TableMetadataDto,
@@ -270,6 +281,8 @@ export const dbUsersService = {
 
 export const pluginsService = {
   list: () => apiClient.get<PluginManifestDto[]>('/plugins'),
+  trust: (pluginId: string) =>
+    apiClient.post<PluginManifestDto>(`/plugins/${pluginId}/trust`),
   toggle: (pluginId: string, enabled: boolean) =>
     apiClient.patch<PluginManifestDto>(`/plugins/${pluginId}`, { enabled }),
   register: (payload: {
@@ -281,6 +294,36 @@ export const pluginsService = {
   }) => apiClient.post<PluginManifestDto>('/plugins', payload),
   remove: (pluginId: string) =>
     apiClient.delete<{ deleted: boolean }>(`/plugins/${pluginId}`),
+  fetchClientBundle: async (pluginId: string): Promise<string> => {
+    const response = await fetch(
+      `/api/v1/plugins/runtime/${encodeURIComponent(pluginId)}/client.js`,
+      {
+        method: 'GET',
+        credentials: 'include',
+      },
+    )
+    if (!response.ok) {
+      const err = (await response.json().catch(() => null)) as {
+        message?: string
+      } | null
+      throw new Error(err?.message ?? 'Gagal memuat bundle UI plugin.')
+    }
+    return response.text()
+  },
+  callRuntime: (
+    pluginId: string,
+    subPath: string,
+    options?: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; body?: unknown },
+  ) => {
+    const cleanPath = subPath.replace(/^\/+/, '')
+    const method = options?.method ?? 'GET'
+    const endpoint = `/plugins/runtime/${encodeURIComponent(pluginId)}/${cleanPath}`
+    if (method === 'POST') return apiClient.post<unknown>(endpoint, options?.body)
+    if (method === 'PUT') return apiClient.put<unknown>(endpoint, options?.body)
+    if (method === 'DELETE')
+      return apiClient.delete<unknown>(endpoint, { body: options?.body })
+    return apiClient.get<unknown>(endpoint)
+  },
 }
 
 export const musicPluginService = {
@@ -300,4 +343,153 @@ export const settingsService = {
   get: () => apiClient.get<AppSettingsDto>('/settings'),
   update: (payload: Partial<AppSettingsDto>) =>
     apiClient.put<AppSettingsDto>('/settings', payload),
+}
+
+/* ---------- Table Editor (v0.25.0) ---------- */
+
+function tableEditorPath(
+  connectionId: string,
+  table: string,
+  suffix: string,
+): string {
+  return `/connections/${connectionId}/tables/${encodeURIComponent(table)}${suffix}`
+}
+
+export const tableEditorService = {
+  listColumns: (connectionId: string, table: string, database?: string) => {
+    const qs = database ? `?database=${encodeURIComponent(database)}` : ''
+    return apiClient.get<TableColumnsDto>(
+      tableEditorPath(connectionId, table, `/columns${qs}`),
+    )
+  },
+  listRows: (
+    connectionId: string,
+    table: string,
+    params: TableRowsQueryDto = {},
+  ) => {
+    const search = new URLSearchParams()
+    if (params.database) search.set('database', params.database)
+    if (params.page) search.set('page', String(params.page))
+    if (params.pageSize) search.set('pageSize', String(params.pageSize))
+    if (params.sortBy) search.set('sortBy', params.sortBy)
+    if (params.sortDir) search.set('sortDir', params.sortDir)
+    if (params.search) search.set('search', params.search)
+    const qs = search.toString()
+    return apiClient.get<TableRowsDto>(
+      tableEditorPath(connectionId, table, `/rows${qs ? `?${qs}` : ''}`),
+    )
+  },
+  insertRow: (
+    connectionId: string,
+    table: string,
+    payload: { values: Record<string, TableCellValue>; database?: string },
+  ) =>
+    apiClient.post<TableMutationResultDto>(
+      tableEditorPath(connectionId, table, '/rows'),
+      payload,
+    ),
+  updateRow: (
+    connectionId: string,
+    table: string,
+    payload: {
+      key: RowKeyDto
+      values: Record<string, TableCellValue>
+      database?: string
+    },
+  ) =>
+    apiClient.patch<TableMutationResultDto>(
+      tableEditorPath(connectionId, table, '/rows'),
+      payload,
+    ),
+  deleteRow: (
+    connectionId: string,
+    table: string,
+    payload: { key: RowKeyDto; database?: string },
+  ) =>
+    apiClient.delete<TableMutationResultDto>(
+      tableEditorPath(connectionId, table, '/rows'),
+      { body: payload },
+    ),
+  truncate: (
+    connectionId: string,
+    table: string,
+    payload: { database?: string },
+  ) =>
+    apiClient.post<TableMutationResultDto>(
+      tableEditorPath(connectionId, table, '/truncate'),
+      { ...payload, confirm: true },
+    ),
+  addColumn: (
+    connectionId: string,
+    table: string,
+    payload: {
+      name: string
+      dataType: string
+      nullable?: boolean
+      defaultValue?: string
+      database?: string
+    },
+  ) =>
+    apiClient.post<TableMutationResultDto>(
+      tableEditorPath(connectionId, table, '/columns'),
+      payload,
+    ),
+  alterColumn: (
+    connectionId: string,
+    table: string,
+    column: string,
+    payload: { newName?: string; dataType?: string; nullable?: boolean; database?: string },
+  ) =>
+    apiClient.patch<TableMutationResultDto>(
+      tableEditorPath(connectionId, table, `/columns/${encodeURIComponent(column)}`),
+      payload,
+    ),
+  dropColumn: (connectionId: string, table: string, column: string, database?: string) => {
+    const qs = database ? `?database=${encodeURIComponent(database)}` : ''
+    return apiClient.delete<TableMutationResultDto>(
+      tableEditorPath(connectionId, table, `/columns/${encodeURIComponent(column)}${qs}`),
+    )
+  },
+}
+
+/* ---------- Saved Queries (v0.25.0) ---------- */
+
+export const savedQueryService = {
+  list: (params: { connectionId?: string; tag?: string; search?: string } = {}) => {
+    const search = new URLSearchParams()
+    if (params.connectionId) search.set('connectionId', params.connectionId)
+    if (params.tag) search.set('tag', params.tag)
+    if (params.search) search.set('search', params.search)
+    const qs = search.toString()
+    return apiClient.get<SavedQueryDto[]>(`/saved-queries${qs ? `?${qs}` : ''}`)
+  },
+  create: (payload: SavedQueryInputDto) =>
+    apiClient.post<SavedQueryDto>('/saved-queries', payload),
+  update: (id: string, payload: Partial<SavedQueryInputDto>) =>
+    apiClient.patch<SavedQueryDto>(`/saved-queries/${id}`, payload),
+  remove: (id: string) =>
+    apiClient.delete<{ deleted: boolean; id: string }>(`/saved-queries/${id}`),
+  run: (
+    id: string,
+    payload: {
+      connectionId?: string
+      database?: string
+      limit?: number
+      timeoutMs?: number
+    } = {},
+  ) =>
+    apiClient.post<SavedQueryRunResultDto>(`/saved-queries/${id}/run`, payload, {
+      timeoutMs: 120_000,
+    }),
+}
+
+/* ---------- Schema Diff (v0.25.0) ---------- */
+
+export const schemaDiffService = {
+  compare: (connectionId: string, payload: { source: SchemaDiffTableRefDto; target: SchemaDiffTableRefDto }) =>
+    apiClient.post<SchemaDiffDto>(
+      `/connections/${connectionId}/schema-diff`,
+      payload,
+      { timeoutMs: 60_000 },
+    ),
 }

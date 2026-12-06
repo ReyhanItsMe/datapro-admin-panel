@@ -1,10 +1,11 @@
 import logoDark from '../../assets/brand/datapro-logo-dark.webp'
+import logoHorizontalDark from '../../assets/brand/datapro-logo-horizontal-dark.webp'
 import logoHorizontalLight from '../../assets/brand/datapro-logo-horizontal-light.webp'
 import logoLight from '../../assets/brand/datapro-logo-light.webp'
 import { selectResolvedTheme, useThemeStore } from '../../stores/themeStore'
 
 interface BrandLogoProps {
-  variant?: 'stacked' | 'horizontal'
+  variant?: 'stacked' | 'horizontal' | 'icon'
   className?: string
 }
 
@@ -13,41 +14,33 @@ export function BrandLogo({
   className = '',
 }: BrandLogoProps) {
   const resolvedTheme = useThemeStore(selectResolvedTheme)
+  const isDark = resolvedTheme === 'dark'
 
   if (variant === 'horizontal') {
-    if (resolvedTheme === 'dark') {
-      return (
-        <div className={`inline-flex items-center gap-2.5 ${className}`}>
-          <img
-            src={logoDark}
-            alt="DataPro"
-            className="h-9 w-9 rounded-lg border border-neutral-800 bg-black object-cover"
-          />
-          <span className="text-base font-semibold tracking-tight text-white">
-            Data<span className="text-neutral-400">Pro</span>
-          </span>
-        </div>
-      )
-    }
-
     return (
       <img
-        src={logoHorizontalLight}
+        src={isDark ? logoHorizontalDark : logoHorizontalLight}
         alt="DataPro"
-        className={`h-9 w-auto rounded-md object-contain ${className}`}
+        className={`h-8 w-auto select-none object-contain ${className}`}
+      />
+    )
+  }
+
+  if (variant === 'icon') {
+    return (
+      <img
+        src={isDark ? '/images/datapro-icon-dark.webp' : '/images/datapro-icon.webp'}
+        alt="DataPro"
+        className={`h-8 w-8 select-none object-contain ${className}`}
       />
     )
   }
 
   return (
     <img
-      src={resolvedTheme === 'dark' ? logoDark : logoLight}
+      src={isDark ? logoDark : logoLight}
       alt="DataPro"
-      className={`object-contain ${
-        resolvedTheme === 'dark'
-          ? 'rounded-2xl border border-neutral-800/80 bg-black'
-          : 'rounded-2xl border border-neutral-200/80 bg-white'
-      } ${className}`}
+      className={`h-24 w-auto select-none object-contain ${className}`}
     />
   )
 }

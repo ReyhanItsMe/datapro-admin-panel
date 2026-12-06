@@ -27,6 +27,16 @@ const LazyDataBrowserPage = lazy(() =>
     default: m.DataBrowserPage,
   })),
 )
+const LazyTableEditorPage = lazy(() =>
+  import('../../pages/table-editor/TableEditorPage').then((m) => ({
+    default: m.TableEditorPage,
+  })),
+)
+const LazySchemaDiffPage = lazy(() =>
+  import('../../pages/schema-diff/SchemaDiffPage').then((m) => ({
+    default: m.SchemaDiffPage,
+  })),
+)
 const LazyStructurePage = lazy(() =>
   import('../../pages/structure/StructurePage').then((m) => ({
     default: m.StructurePage,
@@ -74,6 +84,8 @@ const PAGE_REGISTRY: Partial<Record<AppRoutePath, ComponentType>> = {
   [ROUTES.EXPLORER]: LazyExplorerPage,
   [ROUTES.QUERY_WORKSPACE]: LazyQueryEditorPage,
   [ROUTES.DATA_BROWSER]: LazyDataBrowserPage,
+  [ROUTES.TABLE_EDITOR]: LazyTableEditorPage,
+  [ROUTES.SCHEMA_DIFF]: LazySchemaDiffPage,
   [ROUTES.STRUCTURE]: LazyStructurePage,
   [ROUTES.USERS]: LazyUsersPage,
   [ROUTES.IMPORT_EXPORT]: LazyImportExportPage,

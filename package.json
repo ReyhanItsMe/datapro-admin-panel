@@ -1,9 +1,9 @@
 {
   "name": "datapro-admin-panel",
   "private": true,
-  "version": "0.21.1",
+  "version": "0.27.0",
   "type": "module",
-  "description": "DataPro Admin Panel — Universal local-first database administration platform",
+  "description": "DataPro Admin Panel \u2014 Universal local-first database administration platform",
   "workspaces": [
     "apps/*",
     "packages/*",
@@ -15,7 +15,7 @@
     "dev:server": "npm run build:packages && npm run dev --workspace=@datapro/server",
     "dev:all": "npm run dev",
     "build": "npm run build:packages && npm run build --workspace=@datapro/web && npm run build --workspace=@datapro/server",
-    "build:packages": "npm run build --workspace=@datapro/contracts && npm run build --workspace=@datapro/security && npm run build --workspace=@datapro/adapter-sqlite && npm run build --workspace=@datapro/adapter-mysql && npm run build --workspace=@datapro/adapter-postgresql && npm run build --workspace=@datapro/adapter-mongodb && npm run build --workspace=@datapro/adapter-redis",
+    "build:packages": "npm run build --workspace=@datapro/contracts && npm run build --workspace=@datapro/security && npm run build --workspace=@datapro/adapter-sqlite && npm run build --workspace=@datapro/adapter-mysql && npm run build --workspace=@datapro/adapter-mariadb && npm run build --workspace=@datapro/adapter-postgresql && npm run build --workspace=@datapro/adapter-mongodb && npm run build --workspace=@datapro/adapter-redis",
     "build:security": "npm run build --workspace=@datapro/security",
     "build:web": "npm run build --workspace=@datapro/web",
     "build:server": "npm run build:packages && npm run build --workspace=@datapro/server",

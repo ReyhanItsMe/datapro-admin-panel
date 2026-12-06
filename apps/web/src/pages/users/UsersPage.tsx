@@ -9,6 +9,8 @@ import {
   Trash2,
   UserCheck,
 } from 'lucide-react'
+import { DataGrid } from '../../components/data-grid/DataGrid'
+import type { DataGridColumn } from '../../components/data-grid/dataGridTypes'
 import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
 import { CustomModal } from '../../components/dialogs/CustomModal'
 import {
@@ -31,6 +33,59 @@ const ROLE_OPTIONS: SelectOption<'read' | 'readWrite' | 'admin'>[] = [
   { value: 'read', label: 'Read Only (SELECT / READ)' },
   { value: 'readWrite', label: 'Read & Write (CRUD)' },
   { value: 'admin', label: 'Admin / Superuser' },
+]
+
+/**
+ * Definisi kolom untuk DataGrid bersama. Didefinisikan di level modul supaya
+ * tidak dibuat ulang setiap render dan tidak mengganggu memo hook di halaman.
+ */
+const USER_COLUMNS: DataGridColumn<DatabaseEngineUserDto>[] = [
+  {
+    id: 'username',
+    header: 'Username',
+    accessor: (user) => user.username,
+    render: (user) => (
+      <span className="font-mono font-semibold text-neutral-950 dark:text-white">
+        {user.username}
+      </span>
+    ),
+  },
+  {
+    id: 'host',
+    header: 'Host / Scope',
+    accessor: (user) => user.host,
+    render: (user) => <span className="font-mono">{user.host}</span>,
+  },
+  {
+    id: 'roles',
+    header: 'Role / Privileges',
+    accessor: (user) => user.roles.join(', '),
+    render: (user) => (
+      <div className="flex flex-wrap gap-1">
+        {user.roles.map((role) => (
+          <span
+            key={role}
+            className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] font-medium dark:border-neutral-800"
+          >
+            {role}
+          </span>
+        ))}
+      </div>
+    ),
+  },
+  {
+    id: 'status',
+    header: 'Status',
+    accessor: (user) => (user.canLogin ? 'Login aktif' : 'Disabled'),
+    render: (user) =>
+      user.canLogin ? (
+        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+          <UserCheck className="h-3 w-3" /> Login aktif
+        </span>
+      ) : (
+        <span className="text-neutral-500 dark:text-neutral-400">Disabled</span>
+      ),
+  },
 ]
 
 export function UsersPage() {
@@ -336,81 +391,39 @@ export function UsersPage() {
           ) : null}
 
           {usersResult && usersResult.supported ? (
-            <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#121212]">
-              {usersResult.users.length === 0 ? (
-                <p className="p-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
-                  Belum ada user database ditemukan.
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-neutral-200 text-[11px] text-neutral-500 uppercase dark:border-neutral-800 dark:text-neutral-400">
-                      <tr>
-                        <th className="px-4 py-3">Username</th>
-                        <th className="px-4 py-3">Host / Scope</th>
-                        <th className="px-4 py-3">Role / Privileges</th>
-                        <th className="px-4 py-3">Status</th>
-                        <th className="px-4 py-3">Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                      {usersResult.users.map((u, idx) => (
-                        <tr key={`${u.username}-${u.host}-${idx}`}>
-                          <td className="px-4 py-2.5 font-mono font-semibold text-neutral-950 dark:text-white">
-                            {u.username}
-                          </td>
-                          <td className="px-4 py-2.5 font-mono text-neutral-600 dark:text-neutral-300">
-                            {u.host}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <div className="flex flex-wrap gap-1">
-                              {u.roles.map((role) => (
-                                <span
-                                  key={role}
-                                  className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] font-medium dark:border-neutral-800"
-                                >
-                                  {role}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="px-4 py-2.5">
-                            {u.canLogin ? 'Login aktif' : 'Disabled'}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditTarget(u)
-                                  setEditRole(
-                                    u.isSuperuser ? 'admin' : 'readWrite',
-                                  )
-                                }}
-                                aria-label={`Ubah hak akses ${u.username}`}
-                                title="Ubah hak akses (GRANT/REVOKE)"
-                                className="inline-flex items-center gap-1 rounded border border-neutral-200 px-2 py-1 text-[11px] font-medium text-neutral-600 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                              >
-                                <KeyRound className="h-3 w-3" />
-                                Hak Akses
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget(u)}
-                                aria-label={`Hapus user ${u.username}`}
-                                className="rounded p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+            <DataGrid<DatabaseEngineUserDto>
+              columns={USER_COLUMNS}
+              rows={usersResult.users}
+              getRowId={(user, index) => `${user.username}-${user.host}-${index}`}
+              density="comfortable"
+              emptyTitle="Belum ada user database ditemukan."
+              emptyDescription="Tambahkan user database lewat tombol “Tambah User DB”."
+              renderRowActions={(user) => (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditTarget(user)
+                      setEditRole(user.isSuperuser ? 'admin' : 'readWrite')
+                    }}
+                    aria-label={`Ubah hak akses ${user.username}`}
+                    title="Ubah hak akses (GRANT/REVOKE)"
+                    className="inline-flex items-center gap-1 rounded border border-neutral-200 px-2 py-1 text-[11px] font-medium text-neutral-600 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    Hak Akses
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(user)}
+                    aria-label={`Hapus user ${user.username}`}
+                    className="rounded p-1.5 text-neutral-500 transition hover:bg-red-50 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
               )}
-            </section>
+            />
           ) : null}
         </>
       )}

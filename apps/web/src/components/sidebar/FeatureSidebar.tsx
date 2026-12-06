@@ -8,6 +8,7 @@ import {
   Blocks,
   Columns3,
   FolderTree,
+  GitCompareArrows,
   Info,
   LayoutGrid,
   LogOut,
@@ -18,6 +19,7 @@ import {
   Shield,
   Sun,
   TableProperties,
+  Table2,
   Terminal,
   X,
   type LucideIcon,
@@ -73,6 +75,22 @@ const PRIMARY_FEATURES: FeatureMenuItem[] = [
     label: 'Structure Manager',
     icon: Columns3,
     to: ROUTES.STRUCTURE,
+  },
+  {
+    id: 'table-editor',
+    label: 'Table Editor',
+    icon: Table2,
+    to: ROUTES.TABLE_EDITOR,
+    badge: 'NEW',
+    badgeTitle: 'Editor baris & kolom tanpa menulis SQL',
+  },
+  {
+    id: 'schema-diff',
+    label: 'Schema Diff',
+    icon: GitCompareArrows,
+    to: ROUTES.SCHEMA_DIFF,
+    badge: 'NEW',
+    badgeTitle: 'Bandingkan struktur tabel antar koneksi',
   },
 ]
 

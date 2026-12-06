@@ -13,14 +13,23 @@ dist-ssr
 *.local
 .tmp
 *.tsbuildinfo
-*.mp3
-*.mp4
 
 # Runtime storage & local secret config (never commit runtime data or credentials)
 datapro.config.json
 storage/*.json
 storage/*/*
 !storage/*/.gitkeep
+
+# Audio & Video media files (never commit downloaded/local media assets)
+*.mp3
+*.mp4
+*.wav
+*.ogg
+*.m4a
+*.flac
+*.webm
+*.mkv
+*.avi
 
 # Editor directories and files
 .vscode/*

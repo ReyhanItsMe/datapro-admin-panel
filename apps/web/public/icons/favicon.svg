@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="DataPro" width="32" height="32">
+  <rect width="32" height="32" rx="8" fill="#111827"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="16" cy="11" rx="7" ry="2.8"/>
+    <path d="M9 11v5.5c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8V11"/>
+    <path d="M9 16.5V22c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8v-5.5"/>
+  </g>
+</svg>

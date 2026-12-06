@@ -3,7 +3,6 @@ import { Link } from '@tanstack/react-router'
 import {
   Archive,
   CalendarClock,
-  CheckCircle2,
   Database,
   Download,
   Play,
@@ -21,6 +20,11 @@ import {
   type SelectOption,
 } from '../../components/forms/CustomSelect'
 import { CustomSwitch } from '../../components/forms/CustomSwitch'
+import { BackupVerifyBadge } from '../../features/backup-manager/BackupVerifyBadge'
+import {
+  describeBackup,
+  formatBytes,
+} from '../../features/backup-manager/backupFormatters'
 import { useConnectionStore } from '../../features/connection-manager/connectionStore'
 import { AppShell } from '../../layouts/AppShell'
 import { ROUTES } from '../../router/routes'
@@ -59,12 +63,6 @@ const INTERVAL_OPTIONS: SelectOption<BackupScheduleInterval>[] = [
   { value: 'daily', label: 'Harian (24 Jam)' },
   { value: 'weekly', label: 'Mingguan (7 Hari)' },
 ]
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-}
 
 export function BackupPage() {
   const connections = useConnectionStore((state) => state.connections)
@@ -679,17 +677,13 @@ export function BackupPage() {
                     <span className="rounded border border-neutral-200 px-1.5 py-0.5 text-[10px] font-medium uppercase dark:border-neutral-800">
                       {bkp.engine}
                     </span>
-                    {bkp.verified ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-300">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Verified
-                      </span>
-                    ) : null}
+                    <BackupVerifyBadge
+                      verified={bkp.verified}
+                      checksum={bkp.checksumSha256}
+                    />
                   </div>
                   <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                    {bkp.connectionName} ({bkp.database}) · {bkp.tablesCount}{' '}
-                    objek · {formatBytes(bkp.sizeBytes)} ·{' '}
-                    {new Date(bkp.createdAt).toLocaleString('id-ID')}
+                    {describeBackup(bkp)}
                   </p>
                 </div>
 

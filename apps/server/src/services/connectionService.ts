@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { MariaDbAdapter } from '@datapro/adapter-mariadb'
 import { MongoAdapter } from '@datapro/adapter-mongodb'
 import { MysqlAdapter } from '@datapro/adapter-mysql'
 import { PostgresAdapter } from '@datapro/adapter-postgresql'
@@ -15,6 +16,7 @@ import type {
 } from '@datapro/contracts'
 import { decryptSecret, encryptSecret } from '@datapro/security'
 import { resolveConfigPath, type RuntimeConfig } from '../config/authConfig.js'
+import { AppError } from '../errors/appError.js'
 import { resolveStorageDir } from './settingsService.js'
 import { sshTunnelService } from './sshTunnelService.js'
 
@@ -122,11 +124,21 @@ export class ConnectionService {
       }
       return adapter
     }
-    if (engine === 'mysql' || engine === 'mariadb') {
-      let adapter = this.adapters.get(engine)
+    if (engine === 'mysql') {
+      let adapter = this.adapters.get('mysql')
       if (!adapter) {
-        adapter = new MysqlAdapter({ engine })
-        this.adapters.set(engine, adapter)
+        adapter = new MysqlAdapter({ engine: 'mysql' })
+        this.adapters.set('mysql', adapter)
+      }
+      return adapter
+    }
+    if (engine === 'mariadb') {
+      let adapter = this.adapters.get('mariadb')
+      if (!adapter) {
+        // Adapter MariaDB menambal dialek MariaDB (utf8mb4, dateStrings,
+        // pemetaan error, deteksi versi/kapabilitas) di atas protokol MySQL.
+        adapter = new MariaDbAdapter()
+        this.adapters.set('mariadb', adapter)
       }
       return adapter
     }
@@ -514,12 +526,12 @@ export class ConnectionService {
   ): Promise<ConnectionProfilePublic> {
     const record = this.getRecord(config, id)
     if (!record) {
-      throw new Error('Profil koneksi tidak ditemukan.')
+      throw AppError.notFound('Profil koneksi tidak ditemukan.')
     }
 
     const adapter = this.getAdapter(record.engine)
     if (!adapter) {
-      throw new Error(
+      throw AppError.badRequest(
         `Adapter engine "${record.engine}" belum diaktifkan pada tahap ini.`,
       )
     }
@@ -546,7 +558,7 @@ export class ConnectionService {
   ): Promise<ConnectionProfilePublic> {
     const record = this.getRecord(config, id)
     if (!record) {
-      throw new Error('Profil koneksi tidak ditemukan.')
+      throw AppError.notFound('Profil koneksi tidak ditemukan.')
     }
 
     const adapter = this.getAdapter(record.engine)
@@ -564,16 +576,16 @@ export class ConnectionService {
   ): { adapter: DatabaseAdapter; record: StoredConnectionRecord } {
     const record = this.getRecord(config, id)
     if (!record) {
-      throw new Error('Profil koneksi tidak ditemukan.')
+      throw AppError.notFound('Profil koneksi tidak ditemukan.')
     }
     const adapter = this.getAdapter(record.engine)
     if (!adapter) {
-      throw new Error(
+      throw AppError.badRequest(
         `Adapter engine "${record.engine}" belum diaktifkan pada tahap ini.`,
       )
     }
     if (!adapter.isConnected(id)) {
-      throw new Error(
+      throw AppError.conflict(
         `Koneksi "${record.name}" belum dihubungkan. Klik Hubungkan terlebih dahulu.`,
       )
     }

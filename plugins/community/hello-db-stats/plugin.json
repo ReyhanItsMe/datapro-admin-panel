@@ -1,0 +1,13 @@
+{
+  "id": "hello-db-stats",
+  "name": "DB Quick Stats (Sample .TS Plugin)",
+  "version": "1.0.0",
+  "description": "Contoh plugin komunitas berbasis TypeScript (.ts) yang berjalan di Worker/VM sandbox & iframe terisolasi untuk menampilkan ringkasan koneksi aktif.",
+  "permissions": ["metadata:read", "storage:plugin", "monitoring:write", "ui:panel"],
+  "compatible": true,
+  "enabled": false,
+  "entry": {
+    "server": "server.ts",
+    "client": "client.ts"
+  }
+}

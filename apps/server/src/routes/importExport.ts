@@ -4,6 +4,12 @@ import { z } from 'zod'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { createAuthPreHandler } from '../hooks/authGuard.js'
 import { connectionService } from '../services/connectionService.js'
+import {
+  DELIMITER_BY_FORMAT,
+  resolveColumns,
+  serializeDelimited,
+  type DelimitedFormat,
+} from '../utils/delimitedSerializer.js'
 
 const exportSchema = z.object({
   connectionId: z.string().min(1),
@@ -286,26 +292,21 @@ export function registerImportExportRoutes(
           parsed.data.format === 'csv' ||
           parsed.data.format === 'tsv'
         ) {
-          const sep = parsed.data.format === 'csv' ? ',' : '\t'
-          const parts: string[] = []
+          const delimiter =
+            DELIMITER_BY_FORMAT[parsed.data.format as DelimitedFormat]
+          const blocks: string[] = []
           for (const [tableName, rows] of Object.entries(collected)) {
             if (rows.length === 0) continue
-            const cols = Object.keys(rows[0])
-            parts.push(`# Table: ${tableName}`)
-            parts.push(cols.join(sep))
-            for (const row of rows) {
-              parts.push(
-                cols
-                  .map((c) =>
-                    parsed.data.format === 'csv'
-                      ? JSON.stringify(row[c] ?? '')
-                      : String(row[c] ?? ''),
-                  )
-                  .join(sep),
-              )
-            }
+            const columns = resolveColumns(rows)
+            if (columns.length === 0) continue
+            blocks.push(`# Table: ${tableName}`)
+            blocks.push(
+              serializeDelimited(rows, columns, {
+                delimiter,
+              }).trimEnd(),
+            )
           }
-          body = parts.join('\n')
+          body = blocks.join('\n')
           contentType =
             parsed.data.format === 'csv'
               ? 'text/csv; charset=utf-8'

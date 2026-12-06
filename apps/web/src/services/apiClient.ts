@@ -175,5 +175,5 @@ export const apiClient = {
   patch: <T>(path: string, body?: unknown, options?: ApiRequestOptions) =>
     apiRequest<T>(path, { ...options, method: 'PATCH', body }),
   delete: <T>(path: string, options?: ApiRequestOptions) =>
-    apiRequest<T>(path, { ...options, method: 'DELETE' }),
+    apiRequest<T>(path, { ...options, method: 'DELETE', body: options?.body }),
 }

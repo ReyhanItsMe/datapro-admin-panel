@@ -262,6 +262,9 @@ export function FloatingMusicPlayer() {
   const fabPos = useMusicPlayerStore((state) => state.fabPos)
   const tracksDir = useMusicPlayerStore((state) => state.tracksDir)
   const tracks = useMusicPlayerStore((state) => state.tracks)
+  const unsupportedFiles = useMusicPlayerStore(
+    (state) => state.unsupportedFiles,
+  )
   const loadingTracks = useMusicPlayerStore((state) => state.loadingTracks)
   const currentTrackId = useMusicPlayerStore((state) => state.currentTrackId)
   const currentTime = useMusicPlayerStore((state) => state.currentTime)
@@ -634,7 +637,17 @@ export function FloatingMusicPlayer() {
     let uploadedCount = 0
     try {
       for (const file of Array.from(files)) {
-        if (!file.name.toLowerCase().endsWith('.mp3')) {
+        const lower = file.name.toLowerCase()
+        if (lower.endsWith('.wav')) {
+          pushToast({
+            title: `${file.name} tidak didukung`,
+            description:
+              'Format .wav tidak didukung. Silakan konversi file ke .mp3 terlebih dahulu.',
+            variant: 'error',
+          })
+          continue
+        }
+        if (!lower.endsWith('.mp3')) {
           pushToast({
             title: `${file.name} dilewati`,
             description: 'Hanya file audio berformat .mp3 yang didukung.',
@@ -948,6 +961,17 @@ export function FloatingMusicPlayer() {
                     </button>
                   </div>
                 </div>
+
+                {unsupportedFiles.length > 0 ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 text-[10px] text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    <p className="font-semibold">
+                      {unsupportedFiles.length} file dilewati (harus .mp3):
+                    </p>
+                    <p className="mt-0.5 truncate font-mono">
+                      {unsupportedFiles.map((f) => f.filename).join(', ')}
+                    </p>
+                  </div>
+                ) : null}
 
                 {tracks.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 p-3 text-center dark:border-neutral-700 dark:bg-[#191919]">
