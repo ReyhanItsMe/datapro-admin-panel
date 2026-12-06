@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { formatUptime } from '@datapro/shared'
 import {
   Activity,
   AlertTriangle,
@@ -47,15 +48,6 @@ const INTERVAL_OPTIONS: SelectOption<string>[] = [
   { value: '3000', label: '3 detik' },
   { value: '5000', label: '5 detik' },
 ]
-
-function formatUptime(seconds: number): string {
-  const hrs = Math.floor(seconds / 3600)
-  const mins = Math.floor((seconds % 3600) / 60)
-  const secs = seconds % 60
-  if (hrs > 0) return `${hrs}j ${mins}m`
-  if (mins > 0) return `${mins}m ${secs}d`
-  return `${secs}d`
-}
 
 function buildSparklinePoints(
   values: number[],

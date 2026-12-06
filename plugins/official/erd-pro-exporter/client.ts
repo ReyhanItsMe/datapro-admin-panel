@@ -1,119 +1,103 @@
-interface HostSdk {
-  getContext: () => {
-    pluginId: string
-    theme: 'light' | 'dark'
-  }
-  api: (path: string) => Promise<unknown>
-  toast: (title: string, variant?: 'info' | 'success' | 'error') => void
-  mount: (fn: (root: HTMLElement) => void) => void
-}
+import type { PluginClientContext } from '@datapro/plugin-sdk/client'
+import { callPluginApi, defineClientPlugin, getPluginHost } from '@datapro/plugin-sdk/client'
+import {
+  createBadge,
+  createButton,
+  createCard,
+  createCodeBlock,
+  createTable,
+  createText,
+  createUiContext,
+} from '@datapro/ui'
 
-declare const DataProPlugin: HostSdk
+interface DiagramRow {
+  connectionId: string
+  connectionName: string
+  engine: string
+  tables: string[]
+  mermaid: string
+}
 
 interface OverviewPayload {
   totalConnections: number
   connectedCount: number
-  diagrams: Array<{
-    connectionId: string
-    connectionName: string
-    engine: string
-    tables: string[]
-    mermaid: string
-  }>
+  diagrams: DiagramRow[]
 }
 
-DataProPlugin.mount((root) => {
-  const { theme } = DataProPlugin.getContext()
-  const isDark = theme === 'dark'
+defineClientPlugin((root) => {
+  const host = getPluginHost()
+  const context: PluginClientContext = host.getContext()
+  const ui = createUiContext({ theme: context.theme })
 
-  root.style.fontFamily =
-    'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif'
-  root.style.color = isDark ? '#f5f5f5' : '#111111'
-  root.style.padding = '12px'
+  root.textContent = ''
 
-  const header = document.createElement('div')
-  header.style.display = 'flex'
-  header.style.justifyContent = 'space-between'
-  header.style.alignItems = 'center'
-  header.style.marginBottom = '12px'
+  const body = createText(ui, { text: 'Memindai relasi tabel dari koneksi aktif…' })
 
-  const title = document.createElement('strong')
-  title.textContent = 'ERD & Schema Visualizer (.ts Official Plugin)'
-  title.style.fontSize = '13px'
+  const refresh = createButton(ui, {
+    label: 'Muat Ulang ERD',
+    variant: 'ghost',
+    icon: 'refresh',
+    onClick: () => void load(),
+  })
 
-  const refreshBtn = document.createElement('button')
-  refreshBtn.textContent = 'Muat Ulang ERD'
-  refreshBtn.style.padding = '6px 12px'
-  refreshBtn.style.borderRadius = '8px'
-  refreshBtn.style.border = isDark ? '1px solid #333' : '1px solid #ddd'
-  refreshBtn.style.background = isDark ? '#fff' : '#111'
-  refreshBtn.style.color = isDark ? '#111' : '#fff'
-  refreshBtn.style.fontSize = '11px'
-  refreshBtn.style.cursor = 'pointer'
+  root.appendChild(
+    createCard(ui, {
+      title: 'ERD & Schema Visualizer',
+      subtitle: 'Relasi foreign key lintas dialek SQL',
+      actions: [refresh],
+      children: [body],
+    }),
+  )
 
-  header.appendChild(title)
-  header.appendChild(refreshBtn)
-  root.appendChild(header)
-
-  const body = document.createElement('div')
-  body.style.fontSize = '12px'
-  root.appendChild(body)
-
-  const load = async () => {
-    body.textContent = 'Memindai relasi tabel dari koneksi aktif...'
+  async function load(): Promise<void> {
+    body.textContent = 'Memindai relasi tabel dari koneksi aktif…'
     try {
-      const res = (await DataProPlugin.api('/overview')) as OverviewPayload
+      const data = await callPluginApi<OverviewPayload>(host, '/overview')
       body.textContent = ''
+      body.appendChild(
+        createText(ui, {
+          text: `Koneksi aktif: ${data.connectedCount} / ${data.totalConnections}`,
+          muted: true,
+        }),
+      )
 
-      const summary = document.createElement('p')
-      summary.style.margin = '0 0 10px 0'
-      summary.textContent = `Koneksi aktif: ${res.connectedCount} / ${res.totalConnections}`
-      body.appendChild(summary)
-
-      if (res.diagrams.length === 0) {
-        const hint = document.createElement('p')
-        hint.style.opacity = '0.75'
-        hint.textContent =
-          'Belum ada koneksi SQL yang berstatus connected. Hubungkan database di menu Connections terlebih dahulu.'
-        body.appendChild(hint)
+      if (data.diagrams.length === 0) {
+        body.appendChild(
+          createText(ui, {
+            text: 'Belum ada koneksi SQL berstatus connected. Hubungkan database di halaman Connections lebih dulu.',
+            muted: true,
+          }),
+        )
         return
       }
 
-      for (const item of res.diagrams) {
-        const card = document.createElement('div')
-        card.style.border = isDark ? '1px solid #262626' : '1px solid #e5e5e5'
-        card.style.borderRadius = '10px'
-        card.style.padding = '10px'
-        card.style.marginBottom = '10px'
-
-        const heading = document.createElement('div')
-        heading.style.fontWeight = '600'
-        heading.style.marginBottom = '6px'
-        heading.textContent = `${item.connectionName} (${item.engine.toUpperCase()}) — ${item.tables.length} tabel`
-        card.appendChild(heading)
-
-        const pre = document.createElement('pre')
-        pre.style.margin = '0'
-        pre.style.padding = '8px'
-        pre.style.borderRadius = '8px'
-        pre.style.overflowX = 'auto'
-        pre.style.fontSize = '11px'
-        pre.style.background = isDark ? '#0d0d0d' : '#f7f7f7'
-        pre.textContent = item.mermaid
-        card.appendChild(pre)
-
-        body.appendChild(card)
+      for (const diagram of data.diagrams) {
+        body.appendChild(
+          createCard(ui, {
+            title: `${diagram.connectionName} (${diagram.engine.toUpperCase()})`,
+            actions: [
+              createBadge(ui, {
+                label: `${diagram.tables.length} tabel`,
+                tone: 'accent',
+              }),
+            ],
+            children: [
+              createCodeBlock(ui, { code: diagram.mermaid }),
+              createTable(ui, {
+                columns: ['Tabel'],
+                rows: diagram.tables.map((table) => [table]),
+                emptyMessage: 'Tidak ada tabel publik.',
+              }),
+            ],
+          }),
+        )
       }
-    } catch (err) {
+    } catch (error) {
       body.textContent =
-        err instanceof Error ? err.message : 'Gagal memuat ERD.'
-      DataProPlugin.toast('Gagal memuat ERD plugin', 'error')
+        error instanceof Error ? error.message : 'Gagal memuat ERD.'
+      host.toast('Gagal memuat ERD plugin', 'error')
     }
   }
-
-  refreshBtn.addEventListener('click', () => {
-    void load()
-  })
 
   void load()
 })

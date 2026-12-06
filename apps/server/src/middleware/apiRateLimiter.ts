@@ -190,6 +190,11 @@ export function registerApiRateLimiter(
     const pathname = request.url.split('?')[0] ?? ''
     if (skipPaths.has(pathname)) return
 
+    // Sejak v1.0.0 server juga menyajikan UI hasil build. Aset statis bukan
+    // panggilan API: jangan ikut menghabiskan kuota (satu halaman bisa memuat
+    // puluhan berkas) dan jangan kirim header X-RateLimit untuknya.
+    if (!pathname.startsWith('/api') && !pathname.startsWith('/ws')) return
+
     const bucket = classifyBucketGroup(pathname)
     const decision = limiters[bucket].consume(
       `${resolveClientKey(request)}|${bucket}`,

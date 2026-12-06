@@ -5,6 +5,311 @@ All notable changes to **DataPro Admin Panel** are documented in this file.
 The format follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH` (`x.*.*`, `*.x.*`, `*.*.x`).  
 Per project policy, **every update** (`x.*.*`, `*.x.*`, or `*.*.x`) must update this changelog and the relevant files in `docs/`.
 
+## [1.0.0] - 2026-12-04
+
+Rilis publik pertama. Fokus: **pengguna baru bisa `git clone` → `npm start` → langsung pakai**, dan satu proses
+melayani UI + API.
+
+### Added
+- **`npm start` satu perintah untuk semuanya** (`scripts/start.mjs`): cek versi Node → `npm install` bila perlu →
+  wizard bila konfigurasi belum ada → `npm run build` bila hasil build belum ada/lebih tua dari sumber →
+  jalankan server. Tiap langkah idempoten dan bisa dilewati (`--no-install`, `--no-build`, `--force-build`).
+- **Wizard penyiapan pertama** (`scripts/setup.mjs`, juga `npm run setup`): pertanyaan bertahap seperti installer
+  Laravel — akses LAN (y/N), port, username admin, aktifkan password (y/N, input tersembunyi, konfirmasi),
+  folder penyimpanan. Menulis `datapro.config.json` (mode `600`), membuat secret 64-hex, menyiapkan folder
+  `storage/`, dan menetapkan `allowNoPassword` sesuai jawaban. Mendukung mode non-interaktif
+  (`--yes`, `--port`, `--host`, `--username`, `--password`, `--storage`, `--config`) dan variabel lingkungan
+  `DATAPRO_HOST`, `DATAPRO_PORT`, `DATAPRO_ADMIN_USERNAME`, `DATAPRO_ADMIN_PASSWORD` untuk Docker/CI.
+- **Server menyajikan UI hasil build** (`bootstrap/staticWeb.ts`): `apps/web/dist` dilayani dari proses yang sama
+  dengan API — satu port (`:8080`), SPA fallback untuk rute klien, cache `immutable` untuk aset ber-hash,
+  `no-cache` untuk `index.html`, perlindungan path traversal, dan `/api`+`/ws` tidak pernah ditelan fallback.
+  Sebelumnya hasil `npm run build` tidak pernah tersaji sehingga UI hanya bisa dibuka lewat Vite dev server.
+- **7 unit test** untuk penyajian web (fallback SPA, traversal, tipe konten, cache, `/api` 404) dan
+  **6 test wizard** yang menjalankan `scripts/setup.mjs` sebagai proses nyata lewat stdin.
+- `docs/development/QUICKSTART.md` — panduan pemasangan per platform (Termux, Linux, macOS, Windows, Docker).
+- `engines.node: ">=20.19.0"` di semua workspace.
+
+### Changed
+- **README ditulis ulang untuk publik**: apa itu DataPro, fitur, syarat, quick start satu perintah, transkrip wizard,
+  setup manual/CI, referensi konfigurasi + env, tabel skrip, akses dari perangkat lain, Docker, keamanan, tabel
+  dukungan engine, struktur proyek, troubleshooting, upgrading, kontribusi.
+- Rate limiter tidak lagi menghitung permintaan aset statis (hanya `/api` dan `/ws`), sehingga memuat UI tidak
+  menghabiskan kuota 600 permintaan/menit.
+- `Dockerfile` disederhanakan: menyalin semua workspace sekaligus (sebelumnya hanya sebagian `package.json` sehingga
+  `npm ci` berisiko gagal), tanpa build tools tambahan, dan `CMD` memakai `scripts/start.mjs`.
+- `docker-compose.yml`: konfigurasi disimpan di volume `datapro-config` (tidak lagi me-mount `./config.json` yang
+  keliru), password awal bisa diberikan lewat `DATAPRO_ADMIN_PASSWORD`.
+- `scripts/start-prod.sh` kini hanya meneruskan ke `scripts/start.mjs`.
+- Semua `package.json` (termasuk `packages/adapters/*`) naik ke `1.0.0`.
+
+### Fixed
+- **Mode tanpa password bisa ditembus saat password sudah diatur.** `allowNoPassword: true` + password terisi masih
+  menerima login dengan password kosong; sekarang mode tanpa password hanya berlaku bila password memang kosong.
+- **Adapter/versi tidak ikut naik** pada rilis sebelumnya (`packages/adapters/*` tertinggal di `0.30.0`).
+- Dokumentasi `QUERY_ENGINE.md` menyebut `node:sqlite`/`DatabaseSync`; yang benar adalah **`sql.js` (WASM)** — perilaku
+  sinkron yang menyebabkan batas waktu perlu lapis `enforceDeadline` tetap sama.
+
+## [0.33.0] - 2026-12-04
+
+### Added
+- **`scripts/cleanup-legacy.sh`** (+ `npm run cleanup` / `npm run cleanup:dry`) — perintah idempoten untuk
+  membuang sisa berkas tahap lama: folder kosong, folder placeholder (`.gitkeep` saja), `.gitkeep` basi,
+  duplikat scaffolding Vite di root (`index.html`, `vite.config.ts`, `tsconfig.app.json`,
+  `tsconfig.node.json`, `public/`), manifest plugin ganda, dan berkas web yatim
+  (`ViteSetupPage.tsx`, `styles/App.css`, `assets/hero.png`, `features/database-explorer`,
+  `features/document-viewer`). Setiap langkah hanya berjalan bila sasarannya ada, dan tidak pernah
+  menyentuh `node_modules`, `dist`, `.git`, isi `storage`, serta berkas paket/config.
+
+### Removed
+- Folder placeholder tanpa konsumen: `packages/import-export/src/exporters`,
+  `packages/import-export/src/importers`, `packages/security/src/authorization`,
+  `packages/shared/src/types`, `packages/ui/src/components`, `tests/fixtures`, `tests/mocks`.
+- `.gitkeep` basi di folder yang sudah berisi berkas (`apps/server/src/websocket`, `docs/*`,
+  `packages/*/src/*`, `scripts`, `tests/e2e`, `tests/integration`, `plugins/community`,
+  `plugins/official`) — total 17 berkas.
+- Berkas mati yang tidak dirujuk kode mana pun: `apps/web/src/components/data-grid/useDataGrid.ts`,
+  `apps/web/src/services/queryKeys.ts`, `apps/web/public/icons/app-icon.svg`, serta dua folder feature
+  kosong `apps/web/src/features/{database-explorer,document-viewer}`.
+
+### Changed
+- `packages/ui/src/components` tidak lagi dipertahankan sebagai placeholder; komponen bersama tetap
+  berada di `packages/ui/src/{themes,icons,primitives}` (lihat `docs/architecture/PACKAGES_MAP.md` §6).
+
+### Verification
+- build, typecheck, lint, dan 57 berkas/355 test tetap hijau setelah pembersihan (tidak ada impor yatim).
+
+## [0.32.0] - 2026-12-04
+
+### Added
+- **`@datapro/core` → `query-engine/` (baru dipakai)** — `QueryEngine` untuk batas waktu, pembatalan, dan
+  pemantauan kueri aktif: `run()`, `cancel()` (menolak pembatalan lintas koneksi), `clear()`,
+  `active()`/`activeCount()`, `resolveTimeout()` (jepit 1 dtk–300 dtk, bawaan 30 dtk), serta
+  `QueryTimeoutError`/`QueryCancelledError` + konstanta `QUERY_TIMEOUT_{MIN,MAX,DEFAULT}_MS`.
+  **11 unit test** tanpa Fastify/database.
+- Kemampuan engine **`serverSideCancel`** (mysql, mariadb, postgresql) untuk menjaga `KILL QUERY` dan
+  `pg_cancel_backend()`.
+- `docs/architecture/QUERY_ENGINE.md`.
+- `lifecycle.onStop('active-queries')` — kueri aktif dibatalkan **sebelum** koneksi database diputus.
+- Opsi `enforceDeadline` (bawaan `true`) + `QueryTimeoutError.elapsedMs` — lihat *Fixed*.
+
+### Changed
+- `queryCancellationService` menyusut 114 → **78 LOC**: registri & timeout pindah ke core, sisanya hanya
+  SQL pembatalan spesifik engine.
+- Skema zod route `/query` memakai `QUERY_TIMEOUT_MIN_MS`/`QUERY_TIMEOUT_MAX_MS` (tidak ada lagi literal
+  `1000`/`300_000`).
+- Semua `package.json` workspace naik ke `0.32.0`.
+
+### Fixed
+- **Batas waktu kueri tidak berlaku untuk SQLite.** Adapter SQLite memakai `sql.js` (WASM)
+  yang sinkron: selama kueri berjalan event loop terblokir, timer batas waktu tidak pernah dieksekusi, dan
+  kueri 13 detik dengan `timeoutMs: 1000` tetap dianggap **sukses**. Sekarang `QueryEngine` memeriksa
+  tenggat setelah runner selesai (`enforceDeadline`), sehingga batas waktu dihormati juga pada driver
+  sinkron — hasil yang melewati tenggat dibuang dan dikembalikan sebagai `QUERY_ERROR`
+  *"Eksekusi query melewati batas waktu (1 detik)."* Komputasi di sisi database tetap tidak bisa
+  diinterupsi (batasannya didokumentasikan di `docs/architecture/QUERY_ENGINE.md` §5).
+
+### Removed
+- **Lima folder kosong di `packages/core/src/` dihapus** (beserta `.gitkeep`): `permission-engine/`,
+  `plugin-engine/`, `event-system/`, `connection-manager/`, `metadata-engine/`. Tidak ada konsumen, dan
+  folder kosong membuat struktur terlihat belum jadi. Folder akan dibuat saat kodenya ditulis.
+- `.gitkeep` basi di `registry/` dan `adapter-manager/` (folder tersebut sudah berisi kode).
+  Hasilnya: `packages/core/src/` **tanpa satu pun folder kosong**.
+
+## [0.31.0] - 2026-12-04
+
+### Added
+- **`@datapro/core` → `engine/` (baru dipakai)** — satu tabel kemampuan untuk 6 engine × 14 kemampuan:
+  - `supports()`, `capabilitiesOf()`, `assertCapability()` (+ `EngineCapabilityError`), `capabilityMatrix()`,
+    `enginesSupporting()`, `CAPABILITY_LABELS`, `ENGINE_CAPABILITIES`.
+  - `connectionDefaultsFor()` + `applyEngineDefaults()` — port/host/database/username/SSH/SSL/authMode per
+    engine, termasuk pembuangan placeholder milik engine sebelumnya (`main`, `0`).
+  - `sqlDialect()`, `queryMode()`, `sampleQuery()`, `engineIdsForMode()` — dialek formatter dan mode editor
+    (`sql`/`json`/`command`).
+  - **34 unit test** (termasuk uji konsistensi port dengan `ENGINE_DEFAULT_PORTS` milik `@datapro/shared`).
+- **`@datapro/core` → `lifecycle/` (baru dipakai)** — `LifecycleManager`: `onStart`/`onStop` unik per nama
+  (+ `unsubscribe`), eksekusi **LIFO**, timeout per langkah, isolasi kegagalan (`continueOnError`),
+  idempoten, `state` + `LifecycleReport`. **8 unit test**.
+- `sshTunnelService.closeAll()` dan `connectionService.disconnectAll(config)` untuk kebutuhan shutdown.
+- Dokumen baru: `docs/architecture/ENGINE_CAPABILITIES.md` dan `docs/architecture/LIFECYCLE.md`.
+
+### Changed
+- **Perbandingan `engine === '…'` turun 171 → 131** (web 73 → 35, server 98 → 96):
+  - `dbUserService`: daftar/buat/hapus user memakai `supports()`/`assertCapability()`.
+  - `backupService`: mode `native` dijaga `assertCapability(engine,'nativeBackup')`.
+  - `monitoringService`: engine tanpa kemampuan `sessionList` dilewati lebih awal.
+  - `ConnectionsPage`: tabel port lokal dihapus; payload, default form, field file SQLite, serta
+    ketersediaan SSH/username memakai `connectionDefaultsFor()`/`applyEngineDefaults()`.
+  - `UsersPage`: input *Host Scope* muncul berdasarkan `supports(engine,'userHostScope')`.
+  - `QueryEditorPage` & `DatabaseSidebar`: dialek formatter, label sisip tabel, placeholder, dan template
+    kueri memakai `sqlDialect()`/`queryMode()`.
+- `bootstrap/app.ts`: scheduler backup, tunnel SSH, dan pemutusan koneksi database kini dikelola
+  `LifecycleManager` (bukan `setInterval` + `clearInterval` lepas di `onClose`).
+- Semua `package.json` workspace naik ke `0.31.0`.
+
+### Fixed
+- **Server tidak menangani `SIGINT`/`SIGTERM`** — sebelumnya tidak ada handler sinyal sama sekali:
+  interval scheduler backup tidak dibersihkan, tunnel SSH dibiarkan terbuka, dan handle adapter
+  (SQLite) tidak di-disconnect saat proses berhenti. Sekarang `index.ts` memanggil `app.close()` dengan
+  pengaman 10 detik dan `lifecycle.stop()` melepas sumber daya dalam urutan LIFO.
+- **Default form koneksi bocor antar engine** — membuka form (engine kosong) lalu memilih PostgreSQL
+  mengisi kolom database dengan string kosong, bukan `postgres`. Sekarang nilainya eksplisit dan konsisten
+  dengan `connectionDefaultsFor()`.
+- **Host `localhost` tertinggal** — berpindah dari SQLite (host `localhost`) ke engine server kini
+  mengembalikan host ke `127.0.0.1` alih-alih membawa nilai lama.
+
+## [0.30.0] - 2026-12-04
+
+### Added
+- **`@datapro/plugin-sdk` (baru dipakai)** — kontrak plugin bertipe di atas runtime sandbox yang sudah ada:
+  - `permissions.ts`: `PERMISSIONS` (10 izin sebagai enum tertutup), `KNOWN_PERMISSIONS`, `can()`,
+    `describePermission()`, `unknownPermissions()`.
+  - `manifest.ts`: `pluginManifestSchema`, `parsePluginManifest()` (pesan bahasa Indonesia),
+    `hasRunnableEntry()`, `summarizePermissions()`.
+  - `server/`: `defineServerPlugin()` (validasi `"METHOD /path"`), `resolveRouteHandler()`,
+    `normalizeRouteKey()`, tipe `PluginContext`/`PluginDbApi`/`PluginStorageApi` yang identik dengan
+    yang disuntikkan host.
+  - `client/`: `defineClientPlugin()`, `getPluginHost()` (galat jelas bila di luar host),
+    `callPluginApi()`, `hasPermission()` — menghapus kebutuhan `declare const DataProPlugin`.
+  - `testing/`: `createMockContext()`, `createMockRequest()`, `createMockClientHost()`.
+  - **32 unit test**. Subpath `/manifest` terpisah agar bundle plugin tidak membawa zod
+    (`client.js` plugin ERD tetap ±14 KB).
+- **`@datapro/ui` (mulai diisi)** — tiga lapis framework-agnostic:
+  - `themes/`: `themeTokens` (terang/gelap), `themeCssVariables()`, `themeCssBlock()`, `applyTheme()`,
+    `CSS_VARIABLE_BY_TOKEN`.
+  - `icons/`: 6 ikon SVG inline sebagai string (aman untuk CSP iframe, tanpa jaringan).
+  - `primitives/`: `createButton`, `createBadge`, `createCard`, `createTable`, `createCodeBlock`,
+    `createText`, `createIcon`, `createUiContext`.
+  - **24 unit test** (memakai stub DOM minimal — tanpa menambah dependensi jsdom).
+- `plugins/tsconfig.json` + script `npm run typecheck:plugins`: seluruh `plugins/**/*.ts` (server &
+  client) kini ikut typecheck terhadap tipe SDK sebenarnya.
+- `apps/server/src/services/pluginManifests.test.ts`: semua `plugin.json` di repo divalidasi
+  terhadap skema SDK, sehingga salah ketik izin di disk tidak lolos.
+- `docs/plugins/PLUGIN_SDK.md`: panduan SDK (RPC + izin, import yang diizinkan, primitif UI,
+  mock untuk test, batasan sandbox).
+
+### Changed
+- **Plugin contoh dimigrasi ke SDK**: `erd-pro-exporter` (official) dan `hello-db-stats` (community)
+  tidak lagi mendeklarasikan `interface PluginContext`/`HostSdk` sendiri, dan tidak lagi menyusun
+  UI lewat `document.createElement` + warna hardcoded — sekarang memakai `@datapro/ui`
+  (`createCard`, `createButton`, `createBadge`, `createTable`, `createCodeBlock`).
+- `erd-pro-exporter`: kegagalan membaca metadata koneksi kini dicatat ke log aplikasi (`ctx.log`)
+  alih-alih ditelan `catch {}` kosong.
+- `hello-db-stats`: tambah route `POST /reset` (mereset penghitung `hits` di plugin storage).
+- `routes/plugins.ts`: registrasi plugin memakai `parsePluginManifest()` dari SDK; balasan 400
+  menyertakan array `issues` lengkap.
+- `pluginLoaderService.ts`: pemeriksaan izin RPC memakai konstanta `PERMISSIONS.*`, bukan literal
+  string yang tersebar.
+- `SandboxedPluginHost.tsx`: chrome iframe memakai `themeTokens`/`themeCssVariables()` dari
+  `@datapro/ui`, bukan hex hardcoded.
+- `build:packages` menyertakan `plugin-sdk` dan `ui`; `npm run typecheck` kini juga menjalankan
+  `typecheck:plugins`.
+- Semua `package.json` workspace naik ke `0.30.0`.
+
+### Fixed
+- **Import paket di dalam plugin** — esbuild sebelumnya memblokir *semua* import non-relatif; kini
+  `@datapro/plugin-sdk` dan `@datapro/ui` diizinkan dan ikut di-bundle, dengan batas kontainmen
+  diperluas ke folder paket workspace (tetap tidak bisa keluar dari `packages/` + folder plugin).
+- **Validasi izin plugin** — `permissions: ["metadata:readd"]` dulu diterima dan menghasilkan plugin
+  tanpa akses sama sekali; sekarang ditolak `400` dengan daftar izin valid.
+- **Urutan pesan validasi** — petunjuk izin tidak dikenal kini berada di `issues[0]`, sehingga pesan
+  yang ditampilkan UI informatif (bukan teks mentah zod).
+
+## [0.29.0] - 2026-12-04
+
+### Added
+- **`@datapro/shared` (baru dipakai)** — satu sumber kebenaran untuk konstanta & format:
+  - `constants/engines.ts`: `ENGINE_IDS`, `ENGINE_LABELS`, `ENGINE_DEFAULT_PORTS`, `SQL_ENGINES`,
+    `NOSQL_ENGINES`, `isSqlEngine()`, `isNoSqlEngine()`, `engineLabel()`.
+  - `constants/pagination.ts`: `DEFAULT_PAGE_SIZE` (50), `MAX_PAGE_SIZE` (500), `PAGE_SIZE_OPTIONS`,
+    `EXPORT_ROW_LIMIT`, `clampPage()`, `clampPageSize()`, `pageOffset()`.
+  - `utilities/format.ts`: `formatBytes`, `formatUptime`, `formatPercent`, `formatCompactNumber`,
+    `formatDateTimeId`.
+  - `schemas/pagination.ts`: `paginationQuerySchema` (zod, `z.coerce` untuk query string).
+  - Konsumen: `apps/server` (`utils/sqlIdentifier.ts`, skema baris tabel) **dan** `apps/web`
+    (Dashboard, Monitoring, Backup). **16 unit test**.
+- **`@datapro/backup` (baru dipakai)**:
+  - `backup-engine/checksum.ts` — `sha256Hex()`, `verifyChecksum()` dengan `actual`/`expected`.
+  - `backup-engine/manifest.ts` — `parseManifest()` (toleran terhadap entri cacat), `serializeManifest()`,
+    `upsertManifestEntry()`, `removeManifestEntry()`, `findManifestEntry()`, `summarizeManifest()`.
+  - `restore-engine/preflight.ts` — `runRestorePreflight()`: menolak `NOT_CONNECTED` /
+    `CHECKSUM_MISMATCH` **sebelum** perintah restore dijalankan.
+  - `schedulers/schedule.ts` — `INTERVAL_MS`, `computeNextRun()`, `isScheduleDue()`,
+    `retryDelayMs()` (5 menit), `describeInterval()`.
+  - `backupService.ts` memakai seluruh modul di atas; `INTERVAL_MS`/`sha256Hex`/parsing manifest
+    manual di service dihapus. **20 unit test**.
+- **`@datapro/monitoring` (baru dipakai)**:
+  - `metrics/cpuSampler.ts` — `computeCpuSample()` murni + `CpuSampler` dengan dependensi di-inject.
+  - `metrics/memory.ts` — `toMegabytes()`, `memoryPercent()`, `memoryPressure()`.
+  - `activity/logBuffer.ts` — `ActivityLogBuffer` (ring buffer 100 entri, `countByLevel()`).
+  - `performance/rollingStats.ts` — `mean`, `maxValue`, `percentile` (interpolasi linear),
+    `summarizeSeries`, `RollingWindow`.
+  - `GET /api/v1/monitoring` kini menyertakan `performance` (`samples`, `cpuAveragePercent`,
+    `cpuPeakPercent`, `cpuP95Percent`) dari 30 sampel CPU terakhir. **20 unit test**.
+- `docs/architecture/PACKAGES_MAP.md` diperbarui: status ketiga paket, tabel duplikasi yang dihapus,
+  dan bagian khusus yang menjelaskan **kenapa `@datapro/ui` sengaja belum diisi**.
+
+### Changed
+- `formatBytes` & `formatUptime` tidak lagi terduplikasi di 3 file web; keduanya diimpor dari
+  `@datapro/shared` (`backupFormatters.ts` me-re-export `formatBytes` agar import lama tetap valid).
+- `formatBackupTimestamp` kini alias dari `formatDateTimeId` di paket.
+- `SQL_ENGINES` di `utils/sqlIdentifier.ts` di-re-export dari `@datapro/shared`.
+- `build:packages` menyertakan `shared`, `backup`, dan `monitoring` (urutan: contracts → shared →
+  core → backup → monitoring → import-export → security → adapters).
+- Semua `package.json` workspace naik ke `0.29.0`.
+
+### Fixed
+- **CPU monitor** — load average non-finite (mis. `NaN` di sebagian platform) sekarang diabaikan;
+  sebelumnya nilai tersebut bisa membuat `cpuPercent` jatuh ke 0 atau melonjak ke 100.
+- **Manifest backup** — entri manifest yang kehilangan field wajib (`id`/`fileName`/
+  `checksumSha256`) kini dibuang saat dibaca, sehingga daftar backup tidak lagi menampilkan baris
+  setengah valid yang membuat restore gagal dengan pesan membingungkan.
+- **Rolling window metrik** — nilai non-finite tidak lagi masuk ke jendela statistik, jadi
+  rata-rata/p95 tidak pernah menjadi `NaN`.
+
+## [0.28.0] - 2026-12-04
+
+### Added
+- **`@datapro/core` (baru dipakai)** — `AdapterRegistry` + `adapter-manager`:
+  - `AdapterRegistry` (`packages/core/src/registry/adapterRegistry.ts`) mengelola peta
+    engine → adapter secara malas (lazy) dan meng-cache satu instance per engine, dengan
+    `register()`, `get()`, `has()`, `listEngines()`, `reset()`, `resetAll()`.
+  - `adapterEntries()` + `singletonFactory()` (`adapter-manager/`) untuk pendaftaran deklaratif.
+  - Paket **tanpa dependensi driver**; pendaftaran adapter tetap di `apps/server`.
+  - **6 unit test** (lazy init, cache, registrasi ulang, reset, listEngines terurut).
+- **`@datapro/import-export` (baru dipakai)** — parser & format:
+  - `parsers/delimitedParser.ts`: CSV/TSV RFC 4180 yang memindai **karakter**, bukan per baris.
+    `parseDelimited()` mengembalikan `{ headers, rows, mismatchedRows }`, mendukung kutip ganda
+    ter-escape, newline di dalam sel, CRLF, BOM Excel, header kosong (`column_N`), baris komentar,
+    dan mode tanpa header.
+  - `parsers/jsonParser.ts`: array of object, objek pembungkus (`{ "users": [...] }` dengan
+    `tableName`), objek tunggal, dan **NDJSON**; error JSON rusak diberi pesan jelas.
+  - `formats/formatDetector.ts`: `detectFormatFromFilename`, `detectFormatFromContent`,
+    `detectImportFormat` (`csv`/`tsv`/`json`/`ndjson`/`sql`/`xlsx`/`unknown`).
+  - `formats/delimitedSerializer.ts`: serializer ekspor CSV/TSV dipindahkan apa adanya.
+  - **34 unit test** (parser, serializer, detektor format).
+
+### Changed
+- **`ConnectionService.getAdapter()`**: rantai `if (engine === 'sqlite') { … } …` (≈45 baris untuk
+  6 engine) diganti `AdapterRegistry`; engine baru kini cukup satu entri `adapterEntries([...])`.
+  Adapter tetap dibuat malas + di-cache per engine. Ditambah `listSupportedEngines()`.
+- **`routes/importExport.ts`**: `parseDelimitedRows()` dan `parseJsonRows()` lokal (≈110 baris di
+  dalam file route) dihapus dan diganti pemakaian paket `@datapro/import-export`. Fungsi
+  `parseXlsxRows` tetap di route karena butuh `xlsx`.
+- **`utils/index.ts`**: me-re-export serializer dari paket (pemanggil lama tidak rusak);
+  `utils/delimitedSerializer.ts` + test-nya dipindah ke paket.
+- **`build:packages`**: ikut membangun `@datapro/core` & `@datapro/import-export`.
+- **Sidebar**: badge `NEW` pada menu **Table Editor** dan **Schema Diff** dihapus (fitur sudah
+  bukan baru lagi).
+- **Docs**: tambah `docs/architecture/PACKAGES_MAP.md` — status tiap paket, apa yang sudah jadi
+  kode nyata, dan usulan berurutan untuk paket yang masih kosong (`backup`, `monitoring`,
+  `shared`), plus alasan `@datapro/ui` sebaiknya belum diisi.
+
+### Fixed
+- **Impor CSV dengan sel multi-baris**: parser lama memecah teks per baris sebelum menghormati
+  kutip, sehingga satu sel berisi newline (ekspor Excel) menghasilkan baris palsu dan kolom
+  bergeser. Parser baru memindai karakter sehingga data terbaca utuh — ada test khusus untuk
+  kasus ini.
+
 ## [0.27.0] - 2026-12-04
 
 ### Changed

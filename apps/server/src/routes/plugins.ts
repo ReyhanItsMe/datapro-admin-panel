@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import type { FastifyInstance } from 'fastify'
+import { parsePluginManifest } from '@datapro/plugin-sdk/manifest'
 import { z } from 'zod'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { createAuthPreHandler } from '../hooks/authGuard.js'
@@ -9,14 +10,6 @@ import { pluginService } from '../services/pluginService.js'
 
 const togglePluginSchema = z.object({
   enabled: z.boolean(),
-})
-
-const createPluginSchema = z.object({
-  id: z.string().trim().min(2).max(60),
-  name: z.string().trim().min(2).max(80),
-  version: z.string().trim().min(1).max(24).default('1.0.0'),
-  description: z.string().trim().min(2).max(240),
-  permissions: z.array(z.string().trim()).default([]),
 })
 
 const uploadTrackSchema = z.object({
@@ -115,18 +108,19 @@ export function registerPluginRoutes(
   )
 
   app.post('/api/v1/plugins', { preHandler: requireAuth }, async (request, reply) => {
-    const parsed = createPluginSchema.safeParse(request.body)
-    if (!parsed.success) {
+    const parsed = parsePluginManifest(request.body)
+    if (!parsed.ok) {
       return reply.status(400).send({
         success: false,
         code: 'VALIDATION_ERROR',
-        message: parsed.error.issues[0]?.message ?? 'Manifest plugin tidak valid.',
+        message: parsed.issues[0] ?? 'Manifest plugin tidak valid.',
+        issues: parsed.issues,
       })
     }
 
     const config = getConfig()
     try {
-      const created = pluginService.register(config, parsed.data)
+      const created = pluginService.register(config, parsed.manifest)
       return reply.status(201).send({
         success: true,
         data: created,

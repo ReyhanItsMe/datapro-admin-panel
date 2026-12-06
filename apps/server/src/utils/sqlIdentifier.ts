@@ -1,8 +1,12 @@
 import type { DatabaseEngineId } from '@datapro/contracts'
+import { SQL_ENGINES, isSqlEngine } from '@datapro/shared'
 import { AppError } from '../errors/appError.js'
 
-/** Engine yang memakai identifier SQL ter-quote (bukan dokumen/key-value). */
-export const SQL_ENGINES = ['postgresql', 'mysql', 'mariadb', 'sqlite'] as const
+/**
+ * Daftar engine SQL berasal dari `@datapro/shared` supaya server & web
+ * memakai sumber kebenaran yang sama.
+ */
+export { SQL_ENGINES }
 
 export type SqlEngineId = (typeof SQL_ENGINES)[number]
 
@@ -12,7 +16,7 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/
 export function supportsSqlIdentifiers(
   engine: DatabaseEngineId | string,
 ): engine is SqlEngineId {
-  return (SQL_ENGINES as readonly string[]).includes(engine)
+  return isSqlEngine(engine)
 }
 
 export function assertSqlEngine(

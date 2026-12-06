@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
+import { formatBytes, formatUptime } from '@datapro/shared'
 import {
   createColumnHelper,
   tableFeatures,
@@ -50,25 +51,6 @@ interface QueryActivityRow {
   operation: string
   duration: string
   status: 'Sukses' | 'Error'
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  }
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
-
-function formatUptime(seconds: number): string {
-  const hrs = Math.floor(seconds / 3600)
-  const mins = Math.floor((seconds % 3600) / 60)
-  const secs = seconds % 60
-  if (hrs > 0) return `${hrs}j ${mins}m`
-  if (mins > 0) return `${mins}m ${secs}d`
-  return `${secs}d`
 }
 
 const activityFeatures = tableFeatures({})

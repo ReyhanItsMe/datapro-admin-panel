@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { queryMode, sqlDialect } from '@datapro/core'
 import { MySQL, PostgreSQL, SQLite, sql } from '@codemirror/lang-sql'
 import { format as formatSql } from 'sql-formatter'
 import {
@@ -479,9 +480,9 @@ export function QueryEditorPage() {
       activeTables.map((t) => ({
         value: t.name,
         label:
-          activeConnection?.engine === 'mongodb'
+          queryMode(activeConnection?.engine) === 'json'
             ? `find("${t.name}")`
-            : activeConnection?.engine === 'redis'
+            : queryMode(activeConnection?.engine) === 'command'
               ? t.name === 'all_keys'
                 ? 'KEYS *'
                 : `GET "${t.name}"`
@@ -493,11 +494,11 @@ export function QueryEditorPage() {
   )
 
   const sqlExtension = useMemo(() => {
+    const resolvedDialect = sqlDialect(activeConnection?.engine)
     const dialect =
-      activeConnection?.engine === 'mysql' ||
-      activeConnection?.engine === 'mariadb'
+      resolvedDialect === 'mysql' || resolvedDialect === 'mariadb'
         ? MySQL
-        : activeConnection?.engine === 'sqlite'
+        : resolvedDialect === 'sqlite'
           ? SQLite
           : PostgreSQL
 
@@ -758,14 +759,7 @@ export function QueryEditorPage() {
 
   const handleFormatSql = () => {
     if (!activeTab.sqlText.trim()) return
-    const language =
-      activeConnection?.engine === 'mysql'
-        ? 'mysql'
-        : activeConnection?.engine === 'mariadb'
-          ? 'mariadb'
-          : activeConnection?.engine === 'sqlite'
-            ? 'sqlite'
-            : 'postgresql'
+    const language = sqlDialect(activeConnection?.engine) ?? 'postgresql'
     try {
       const formatted = formatSql(activeTab.sqlText, {
         language,
@@ -869,7 +863,7 @@ export function QueryEditorPage() {
               value={quickTableValue}
               onChange={(tableName) => {
                 setQuickTableValue(tableName)
-                if (activeConnection?.engine === 'mongodb') {
+                if (queryMode(activeConnection?.engine) === 'json') {
                   updateActiveSql(
                     JSON.stringify(
                       { collection: tableName, action: 'find', limit: 25 },
@@ -877,7 +871,7 @@ export function QueryEditorPage() {
                       2,
                     ),
                   )
-                } else if (activeConnection?.engine === 'redis') {
+                } else if (queryMode(activeConnection?.engine) === 'command') {
                   updateActiveSql(
                     tableName === 'all_keys'
                       ? 'KEYS *'
@@ -891,9 +885,9 @@ export function QueryEditorPage() {
               }}
               options={quickTableOptions}
               placeholder={
-                activeConnection?.engine === 'mongodb'
+                queryMode(activeConnection?.engine) === 'json'
                   ? 'Sisipkan query collection...'
-                  : activeConnection?.engine === 'redis'
+                  : queryMode(activeConnection?.engine) === 'command'
                     ? 'Sisipkan perintah Redis...'
                     : 'Sisipkan SELECT tabel...'
               }

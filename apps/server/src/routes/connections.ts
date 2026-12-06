@@ -4,6 +4,7 @@ import type { RuntimeConfig } from '../config/authConfig.js'
 import { createAuthPreHandler } from '../hooks/authGuard.js'
 import { collationService } from '../services/collationService.js'
 import { connectionService } from '../services/connectionService.js'
+import { QUERY_TIMEOUT_MAX_MS, QUERY_TIMEOUT_MIN_MS } from '@datapro/core'
 import { queryCancellationService } from '../services/queryCancellationService.js'
 import { queryHistoryService } from '../services/queryHistoryService.js'
 import { schemaExtrasService } from '../services/schemaExtrasService.js'
@@ -49,7 +50,12 @@ const queryBodySchema = z.object({
   query: z.string().trim().min(1, 'Query SQL wajib diisi'),
   database: z.string().trim().optional(),
   limit: z.number().int().min(1).max(5000).optional(),
-  timeoutMs: z.number().int().min(1000).max(300_000).optional(),
+  timeoutMs: z
+    .number()
+    .int()
+    .min(QUERY_TIMEOUT_MIN_MS)
+    .max(QUERY_TIMEOUT_MAX_MS)
+    .optional(),
   queryId: z.string().trim().max(120).optional(),
 })
 

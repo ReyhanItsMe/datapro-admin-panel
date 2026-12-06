@@ -1,6 +1,17 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { supports } from '@datapro/core'
+import {
+  ActivityLogBuffer,
+  CpuSampler,
+  RollingWindow,
+  memoryPercent,
+  toMegabytes,
+  type ActivityLogEntry,
+  type CpuSampleDeps,
+  type SeriesSummary,
+} from '@datapro/monitoring'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { connectionService } from './connectionService.js'
 import { resolveStorageDir } from './settingsService.js'
@@ -16,13 +27,7 @@ export interface MonitoringSessionEntry {
   command: string
 }
 
-export interface MonitoringLogEntry {
-  id: string
-  level: 'info' | 'warn' | 'error'
-  source: string
-  message: string
-  timestamp: string
-}
+export type MonitoringLogEntry = ActivityLogEntry
 
 export interface MonitoringDeviceInfo {
   hostname: string
@@ -75,6 +80,13 @@ export interface MonitoringSnapshot {
   storage: MonitoringStorageInfo
   sessions: MonitoringSessionEntry[]
   logs: MonitoringLogEntry[]
+  /** Ringkasan 30 sampel CPU terakhir (dihitung `@datapro/monitoring`). */
+  performance: {
+    samples: number
+    cpuAveragePercent: number
+    cpuPeakPercent: number
+    cpuP95Percent: number
+  }
 }
 
 function getDirSizeBytes(dirPath: string): number {
@@ -100,70 +112,58 @@ function getDirSizeBytes(dirPath: string): number {
   return total
 }
 
-function sampleCpuTotals(): { idle: number; total: number } {
-  const cpus = os.cpus()
-  let idle = 0
-  let total = 0
-  for (const cpu of cpus) {
-    idle += cpu.times.idle
-    total +=
-      cpu.times.user +
-      cpu.times.nice +
-      cpu.times.sys +
-      cpu.times.idle +
-      cpu.times.irq
-  }
-  return { idle, total }
+/**
+ * Sumber data untuk `CpuSampler` (@datapro/monitoring). Dipisah sebagai
+ * konstanta agar mudah diganti saat unit test.
+ */
+const cpuSampleDeps: CpuSampleDeps = {
+  readCpuTotals: () => {
+    const cpus = os.cpus()
+    let idle = 0
+    let total = 0
+    for (const cpu of cpus) {
+      idle += cpu.times.idle
+      total +=
+        cpu.times.user +
+        cpu.times.nice +
+        cpu.times.sys +
+        cpu.times.idle +
+        cpu.times.irq
+    }
+    return { idle, total }
+  },
+  readProcessUsage: () => process.cpuUsage(),
+  readLoadAverage: () => os.loadavg()[0] ?? 0,
+  readCpuCount: () => os.cpus().length,
+  now: () => Date.now(),
 }
 
 class MonitoringService {
-  private readonly logs: MonitoringLogEntry[] = []
-  private lastCpuUsage = process.cpuUsage()
-  private lastCpuCheck = Date.now()
-  private lastSystemCpu = sampleCpuTotals()
+  private readonly logBuffer = new ActivityLogBuffer({ limit: 100 })
+  private readonly cpuSampler = new CpuSampler(cpuSampleDeps)
+  /** 30 sampel CPU terakhir untuk ringkasan rata-rata/puncak. */
+  private readonly cpuHistory = new RollingWindow(30)
 
   recordLog(
     level: MonitoringLogEntry['level'],
     source: string,
     message: string,
   ): void {
-    this.logs.unshift({
-      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      level,
-      source,
-      message,
-      timestamp: new Date().toISOString(),
-    })
-    if (this.logs.length > 100) {
-      this.logs.length = 100
-    }
+    this.logBuffer.record(level, source, message)
   }
 
   clearLogs(): void {
-    this.logs.length = 0
+    this.logBuffer.clear()
   }
 
-  private sampleCpuPercent(): number {
-    const now = Date.now()
-    const elapsedMs = Math.max(50, now - this.lastCpuCheck)
-    const procDiff = process.cpuUsage(this.lastCpuUsage)
-    this.lastCpuUsage = process.cpuUsage()
-    this.lastCpuCheck = now
+  private get logs(): MonitoringLogEntry[] {
+    return this.logBuffer.list()
+  }
 
-    const cpuCount = Math.max(1, os.cpus().length)
-    const procCpuMs = (procDiff.user + procDiff.system) / 1000
-    const procPct = (procCpuMs / (elapsedMs * cpuCount)) * 100
-
-    const currSys = sampleCpuTotals()
-    const idleDelta = currSys.idle - this.lastSystemCpu.idle
-    const totalDelta = currSys.total - this.lastSystemCpu.total
-    this.lastSystemCpu = currSys
-
-    const sysPct =
-      totalDelta > 0 ? ((totalDelta - idleDelta) / totalDelta) * 100 : 0
-    const loadPct = (os.loadavg()[0] / cpuCount) * 100
-    const combined = Math.max(sysPct, procPct, loadPct)
-    return Math.min(100, Math.max(0, Math.round(combined * 10) / 10))
+  private sampleCpu(): { percent: number; performance: SeriesSummary } {
+    const sample = this.cpuSampler.sample()
+    this.cpuHistory.push(sample.percent)
+    return { percent: sample.percent, performance: this.cpuHistory.summary() }
   }
 
   private getStorageInfo(config: RuntimeConfig): MonitoringStorageInfo {
@@ -202,11 +202,14 @@ class MonitoringService {
   }
 
   async getSnapshot(config: RuntimeConfig): Promise<MonitoringSnapshot> {
+    const cpu = this.sampleCpu()
     const profiles = connectionService.list(config)
     const connected = profiles.filter((p) => p.status === 'connected')
     const sessions: MonitoringSessionEntry[] = []
 
     for (const profile of connected) {
+      // Engine tanpa kemampuan daftar sesi tidak diproses sama sekali.
+      if (!supports(profile.engine, 'sessionList')) continue
       const adapter = connectionService.getAdapter(profile.engine)
       if (!adapter) continue
 
@@ -321,14 +324,11 @@ class MonitoringService {
     const rssMb = Math.round(memUsage.rss / (1024 * 1024))
 
     return {
-      cpuPercent: this.sampleCpuPercent(),
+      cpuPercent: cpu.percent,
       memoryMb: rssMb,
-      systemMemoryUsedMb: Math.round(usedMemBytes / (1024 * 1024)),
-      systemMemoryTotalMb: Math.round(totalMemBytes / (1024 * 1024)),
-      systemMemoryPercent:
-        totalMemBytes > 0
-          ? Math.round((usedMemBytes / totalMemBytes) * 1000) / 10
-          : 0,
+      systemMemoryUsedMb: Math.round(toMegabytes(usedMemBytes)),
+      systemMemoryTotalMb: Math.round(toMegabytes(totalMemBytes)),
+      systemMemoryPercent: memoryPercent(usedMemBytes, totalMemBytes),
       activeSessions: sessions.length,
       connectedConnections: connected.length,
       totalConnections: profiles.length,
@@ -362,7 +362,13 @@ class MonitoringService {
       },
       storage: this.getStorageInfo(config),
       sessions,
-      logs: [...this.logs],
+      logs: this.logs,
+      performance: {
+        samples: cpu.performance.count,
+        cpuAveragePercent: cpu.performance.mean,
+        cpuPeakPercent: cpu.performance.max,
+        cpuP95Percent: cpu.performance.p95,
+      },
     }
   }
 }

@@ -1,4 +1,5 @@
 import type { DatabaseColumnMeta } from '@datapro/contracts'
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@datapro/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import type { RuntimeConfig } from '../config/authConfig.js'
@@ -18,7 +19,13 @@ import {
 const tableRowsQuerySchema = z.object({
   database: z.string().trim().min(1).optional(),
   page: z.coerce.number().int().min(1).max(100_000).optional().default(1),
-  pageSize: z.coerce.number().int().min(1).max(500).optional().default(50),
+  pageSize: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_PAGE_SIZE)
+    .optional()
+    .default(DEFAULT_PAGE_SIZE),
   sortBy: z.string().trim().max(128).optional(),
   sortDir: z.enum(['asc', 'desc']).optional().default('asc'),
   /** Pola pencarian (semantik `LIKE`) yang diterapkan ke kolom teks. */

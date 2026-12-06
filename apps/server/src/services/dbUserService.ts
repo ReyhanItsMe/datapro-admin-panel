@@ -1,5 +1,6 @@
 import type { DatabaseEngineId } from '@datapro/contracts'
 import type { RuntimeConfig } from '../config/authConfig.js'
+import { assertCapability, supports } from '@datapro/core'
 import { connectionService } from './connectionService.js'
 import { monitoringService } from './monitoringService.js'
 
@@ -71,13 +72,17 @@ export class DbUserService {
       throw new Error('Koneksi belum terhubung. Hubungkan terlebih dahulu.')
     }
 
-    if (profile.engine === 'sqlite') {
+    // Kemampuan manajemen user dibaca dari matriks @datapro/core, bukan
+    // perbandingan string per engine.
+    if (!supports(profile.engine, 'userManagement')) {
       return {
         connectionId,
         engine: profile.engine,
         supported: false,
         message:
-          'SQLite berbasis file lokal dan tidak menggunakan manajemen user engine.',
+          profile.engine === 'sqlite'
+            ? 'SQLite berbasis file lokal dan tidak menggunakan manajemen user engine.'
+            : `Engine ${profile.engine} tidak menyediakan manajemen user.`,
         users: [],
       }
     }
@@ -243,9 +248,11 @@ export class DbUserService {
     const role = input.role ?? 'readWrite'
     const targetDb = input.database?.trim() || profile.database
 
-    if (profile.engine === 'sqlite') {
-      throw new Error('SQLite tidak mendukung pembuatan akun user engine.')
-    }
+    assertCapability(
+      profile.engine,
+      'userManagement',
+      `Engine ${profile.engine} tidak mendukung pembuatan akun user.`,
+    )
 
     if (profile.engine === 'mysql' || profile.engine === 'mariadb') {
       const host = (input.host?.trim() || '%').replace(/'/g, '')
@@ -336,9 +343,11 @@ export class DbUserService {
 
     const username = assertSafeIdentifier(input.username, 'Username')
 
-    if (profile.engine === 'sqlite') {
-      throw new Error('SQLite tidak mendukung penghapusan akun user engine.')
-    }
+    assertCapability(
+      profile.engine,
+      'userManagement',
+      `Engine ${profile.engine} tidak mendukung penghapusan akun user.`,
+    )
 
     if (profile.engine === 'mysql' || profile.engine === 'mariadb') {
       const host = (input.host?.trim() || '%').replace(/'/g, '')

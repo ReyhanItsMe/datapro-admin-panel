@@ -7,6 +7,8 @@ export {
   redactSecrets,
   SENSITIVE_KEY_PATTERN,
 } from './secretRedactor.js'
+// Serializer CSV/TSV kini tinggal di paket @datapro/import-export; re-export
+// dipertahankan agar pemanggil lama lewat `utils/index` tetap bekerja.
 export {
   DELIMITER_BY_FORMAT,
   escapeDelimitedValue,
@@ -14,7 +16,7 @@ export {
   serializeDelimited,
   type DelimitedFormat,
   type DelimitedSerializerOptions,
-} from './delimitedSerializer.js'
+} from '@datapro/import-export'
 export {
   assertSqlEngine,
   buildLimitOffset,

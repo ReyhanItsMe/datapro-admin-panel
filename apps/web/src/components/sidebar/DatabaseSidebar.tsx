@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { queryMode } from '@datapro/core'
 import { useNavigate } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -414,13 +415,13 @@ function DatabaseSidebarContent({
       databaseName,
     )
     const sqlText =
-      engine === 'mongodb'
+      queryMode(engine) === 'json'
         ? JSON.stringify(
             { collection: tableName, action: 'find', limit: 25 },
             null,
             2,
           )
-        : engine === 'redis'
+        : queryMode(engine) === 'command'
           ? tableName === 'all_keys'
             ? 'KEYS *'
             : `GET "${tableName}"`

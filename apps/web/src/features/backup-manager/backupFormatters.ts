@@ -1,23 +1,14 @@
+import { formatBytes, formatDateTimeId } from '@datapro/shared'
 import type { BackupSnapshotDto } from '../../types/api'
 
-/** Format byte menjadi label ringkas (B/KB/MB/GB) untuk daftar backup. */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '—'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
-}
+/**
+ * `formatBytes` kini berasal dari `@datapro/shared` (dipakai juga oleh
+ * Dashboard & Monitoring). Di-re-export agar import lama tetap valid.
+ */
+export { formatBytes }
 
 /** Tanggal backup dalam format lokal Indonesia. */
-export function formatBackupTimestamp(isoTimestamp: string): string {
-  const date = new Date(isoTimestamp)
-  if (Number.isNaN(date.getTime())) return isoTimestamp
-  return date.toLocaleString('id-ID', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
-}
+export const formatBackupTimestamp = formatDateTimeId
 
 /** Ringkasan satu baris untuk kartu snapshot backup. */
 export function describeBackup(snapshot: BackupSnapshotDto): string {

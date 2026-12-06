@@ -1,43 +1,32 @@
-interface ConnectionSummary {
-  id: string
-  name: string
+import { defineServerPlugin } from '@datapro/plugin-sdk/server'
+import { PERMISSIONS } from '@datapro/plugin-sdk'
+
+interface DiagramRow {
+  connectionId: string
+  connectionName: string
   engine: string
-  database: string
-  status: string
-}
-
-interface QueryResult {
-  rows: Array<Record<string, unknown>>
-}
-
-interface PluginContext {
-  db: {
-    listConnections: () => Promise<ConnectionSummary[]>
-    query: (
-      connectionId: string,
-      sql: string,
-      database?: string,
-    ) => Promise<QueryResult>
-  }
+  tables: string[]
+  mermaid: string
 }
 
 function sanitizeIdent(raw: unknown): string {
-  return String(raw ?? '')
-    .replace(/[^a-zA-Z0-9_]/g, '_')
-    .replace(/^_+/, '') || 'table'
+  return (
+    String(raw ?? '')
+      .replace(/[^a-zA-Z0-9_]/g, '_')
+      .replace(/^_+/, '') || 'table'
+  )
 }
 
-export default {
+function quoteSqlite(identifier: string): string {
+  return identifier.replace(/"/g, '""')
+}
+
+export default defineServerPlugin({
+  permissions: [PERMISSIONS.METADATA_READ, PERMISSIONS.UI_STRUCTURE_ERD],
   routes: {
-    'GET /overview': async (_req: unknown, ctx: PluginContext) => {
+    'GET /overview': async (_req, ctx) => {
       const connections = await ctx.db.listConnections()
-      const diagrams: Array<{
-        connectionId: string
-        connectionName: string
-        engine: string
-        tables: string[]
-        mermaid: string
-      }> = []
+      const diagrams: DiagramRow[] = []
 
       for (const conn of connections) {
         if (conn.status !== 'connected') continue
@@ -48,17 +37,17 @@ export default {
               "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
             )
             const tables = tblRes.rows
-              .map((r) => String(r.name ?? ''))
+              .map((row) => String(row.name ?? ''))
               .filter(Boolean)
 
             const lines = ['erDiagram']
             for (const table of tables.slice(0, 20)) {
-              const safeTbl = sanitizeIdent(table)
+              const safeTable = sanitizeIdent(table)
               const colsRes = await ctx.db.query(
                 conn.id,
-                `PRAGMA table_info("${table.replace(/"/g, '""')}")`,
+                `PRAGMA table_info("${quoteSqlite(table)}")`,
               )
-              lines.push(`  ${safeTbl} {`)
+              lines.push(`  ${safeTable} {`)
               for (const col of colsRes.rows.slice(0, 12)) {
                 const colType = sanitizeIdent(col.type || 'TEXT')
                 const colName = sanitizeIdent(col.name)
@@ -69,12 +58,12 @@ export default {
 
               const fkRes = await ctx.db.query(
                 conn.id,
-                `PRAGMA foreign_key_list("${table.replace(/"/g, '""')}")`,
+                `PRAGMA foreign_key_list("${quoteSqlite(table)}")`,
               )
               for (const fk of fkRes.rows) {
                 const target = sanitizeIdent(fk.table)
                 const fromCol = sanitizeIdent(fk.from)
-                lines.push(`  ${target} ||--o{ ${safeTbl} : "${fromCol}"`)
+                lines.push(`  ${target} ||--o{ ${safeTable} : "${fromCol}"`)
               }
             }
 
@@ -96,9 +85,12 @@ export default {
               conn.database,
             )
             const tables = tblRes.rows
-              .map((r) => String(r.name ?? r.TABLE_NAME ?? ''))
+              .map((row) => String(row.name ?? row.TABLE_NAME ?? ''))
               .filter(Boolean)
-            const lines = ['erDiagram', ...tables.map((t) => `  ${sanitizeIdent(t)} {}`)]
+            const lines = [
+              'erDiagram',
+              ...tables.map((table) => `  ${sanitizeIdent(table)} {}`),
+            ]
             diagrams.push({
               connectionId: conn.id,
               connectionName: conn.name,
@@ -107,16 +99,24 @@ export default {
               mermaid: lines.join('\n'),
             })
           }
-        } catch {
-          // Skip connections that fail metadata inspection
+        } catch (error) {
+          // Koneksi yang gagal dibaca dilewati, tetapi alasannya tetap dicatat
+          // ke log aplikasi supaya bisa ditelusuri.
+          await ctx.log(
+            'warn',
+            `ERD: gagal membaca ${conn.name} — ${
+              error instanceof Error ? error.message : 'error tidak diketahui'
+            }`,
+          )
         }
       }
 
       return {
         totalConnections: connections.length,
-        connectedCount: connections.filter((c) => c.status === 'connected').length,
+        connectedCount: connections.filter((conn) => conn.status === 'connected')
+          .length,
         diagrams,
       }
     },
   },
-}
+})

@@ -1,27 +1,31 @@
-FROM node:22-alpine AS builder
+# DataPro Admin Panel — image produksi
+# Satu proses melayani UI + API di port 8080.
+FROM node:22-alpine
+
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-COPY apps/server/package.json apps/server/package.json
-COPY apps/web/package.json apps/web/package.json
-COPY packages/contracts/package.json packages/contracts/package.json
-COPY packages/security/package.json packages/security/package.json
-COPY packages/adapters/mysql/package.json packages/adapters/mysql/package.json
-COPY packages/adapters/postgresql/package.json packages/adapters/postgresql/package.json
-COPY packages/adapters/sqlite/package.json packages/adapters/sqlite/package.json
-COPY packages/adapters/mongodb/package.json packages/adapters/mongodb/package.json
-COPY packages/adapters/redis/package.json packages/adapters/redis/package.json
+ENV NODE_ENV=production \
+    DATAPRO_HOST=0.0.0.0 \
+    DATAPRO_PORT=8080 \
+    DATAPRO_CONFIG_PATH=/app/config/datapro.config.json
 
-RUN npm ci
+# Seluruh sources disalin sekaligus supaya `npm ci` mengenali semua workspace
+# (apps/*, packages/*, packages/adapters/*).
+COPY package.json package-lock.json tsconfig.json ./
+COPY apps ./apps
+COPY packages ./packages
+COPY plugins ./plugins
+COPY configs ./configs
+COPY scripts ./scripts
 
-COPY . .
+RUN npm ci --no-audit --no-fund
 RUN npm run build
 
-FROM node:22-alpine AS runner
-WORKDIR /app
-ENV NODE_ENV=production
+RUN mkdir -p /app/config /app/storage
 
-COPY --from=builder /app /app
 EXPOSE 8080
 
-CMD ["npm", "run", "start", "--workspace=@datapro/server"]
+# Tanpa config terpasang: wizard jalan non-interaktif memakai env di atas
+# (DATAPRO_HOST/PORT, DATAPRO_CONFIG_PATH, DATAPRO_ADMIN_PASSWORD).
+# Dengan config hasil mount: config dilewati otomatis.
+CMD ["node", "scripts/start.mjs", "--yes", "--no-install", "--no-build"]

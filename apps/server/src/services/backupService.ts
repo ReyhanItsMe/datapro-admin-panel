@@ -1,9 +1,21 @@
 import { execFile } from 'node:child_process'
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { DatabaseEngineId } from '@datapro/contracts'
+import {
+  computeNextRun,
+  isScheduleDue,
+  parseManifest,
+  removeManifestEntry,
+  retryDelayMs,
+  runRestorePreflight,
+  serializeManifest,
+  sha256Hex,
+  upsertManifestEntry,
+  type BackupManifestEntry,
+} from '@datapro/backup'
+import { assertCapability } from '@datapro/core'
 import { decryptSecret } from '@datapro/security'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { connectionService } from './connectionService.js'
@@ -57,13 +69,6 @@ export interface CreateBackupScheduleInput {
   interval: BackupScheduleInterval
 }
 
-const INTERVAL_MS: Record<BackupScheduleInterval, number> = {
-  hourly: 60 * 60 * 1000,
-  every6h: 6 * 60 * 60 * 1000,
-  daily: 24 * 60 * 60 * 1000,
-  weekly: 7 * 24 * 60 * 60 * 1000,
-}
-
 export interface CreateBackupInput {
   connectionId: string
   database?: string
@@ -86,10 +91,6 @@ function toSqlLiteral(val: unknown): string {
   return `'${String(val).replace(/'/g, "''")}'`
 }
 
-function sha256Hex(content: Buffer | string): string {
-  return crypto.createHash('sha256').update(content).digest('hex')
-}
-
 export class BackupService {
   private getManifestPath(config: RuntimeConfig): string {
     return path.join(resolveStorageDir(config), 'backups.json')
@@ -102,12 +103,9 @@ export class BackupService {
   private readManifest(config: RuntimeConfig): BackupSnapshotRecord[] {
     const file = this.getManifestPath(config)
     if (!fs.existsSync(file)) return []
-    try {
-      const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown
-      return Array.isArray(parsed) ? (parsed as BackupSnapshotRecord[]) : []
-    } catch {
-      return []
-    }
+    return parseManifest<BackupSnapshotRecord & BackupManifestEntry>(
+      fs.readFileSync(file, 'utf8'),
+    )
   }
 
   private writeManifest(
@@ -116,7 +114,7 @@ export class BackupService {
   ): void {
     const file = this.getManifestPath(config)
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.writeFileSync(file, `${JSON.stringify(records, null, 2)}\n`, 'utf8')
+    fs.writeFileSync(file, serializeManifest(records), 'utf8')
   }
 
   private async hasBinary(bin: string): Promise<boolean> {
@@ -206,6 +204,12 @@ export class BackupService {
     let buf: Buffer | null = null
 
     if (input.mode === 'native') {
+      // Hanya engine dengan binary dump resmi yang boleh memakai mode native.
+      assertCapability(
+        profile.engine,
+        'nativeBackup',
+        `Engine ${profile.engine} tidak punya binary dump native. Gunakan mode logis.`,
+      )
       const plainPassword = profile.encryptedPassword
         ? decryptSecret(profile.encryptedPassword, config.auth.blowfishSecret)
         : ''
@@ -417,8 +421,7 @@ export class BackupService {
     }
 
     const current = this.readManifest(config)
-    current.unshift(record)
-    this.writeManifest(config, current)
+    this.writeManifest(config, upsertManifestEntry(current, record))
     monitoringService.recordLog(
       'info',
       'backup',
@@ -433,17 +436,16 @@ export class BackupService {
   ): Promise<{ restored: boolean; checksumVerified: boolean }> {
     const { record, filePath } = this.getBackupFile(config, backupId)
     const rawBuf = fs.readFileSync(filePath)
-    const actualHash = sha256Hex(rawBuf)
-    if (actualHash !== record.checksumSha256) {
-      throw new Error('Checksum SHA-256 file backup tidak cocok (korup/berubah).')
-    }
-
     const adapter = connectionService.getAdapter(record.engine)
-    if (!adapter || !adapter.isConnected(record.connectionId)) {
-      throw new Error(
-        `Koneksi "${record.connectionName}" belum terhubung untuk restore.`,
-      )
-    }
+
+    const preflight = runRestorePreflight({
+      connectionName: record.connectionName,
+      connected: Boolean(adapter?.isConnected(record.connectionId)),
+      content: rawBuf,
+      expectedChecksum: record.checksumSha256,
+    })
+    if (!preflight.ok) throw new Error(preflight.reason)
+    if (!adapter) throw new Error('Adapter engine tidak tersedia untuk restore.')
 
     const text = rawBuf.toString('utf8')
 
@@ -506,10 +508,7 @@ export class BackupService {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath)
     }
-    this.writeManifest(
-      config,
-      records.filter((r) => r.id !== backupId),
-    )
+    this.writeManifest(config, removeManifestEntry(records, backupId))
     return true
   }
 
@@ -562,7 +561,7 @@ export class BackupService {
       interval: input.interval,
       enabled: true,
       lastRunAt: null,
-      nextRunAt: new Date(now + INTERVAL_MS[input.interval]).toISOString(),
+      nextRunAt: computeNextRun(input.interval, now),
       createdAt: new Date(now).toISOString(),
     }
     const current = this.readSchedules(config)
@@ -588,7 +587,7 @@ export class BackupService {
       ...schedules[idx],
       enabled,
       nextRunAt: enabled
-        ? new Date(Date.now() + INTERVAL_MS[schedules[idx].interval]).toISOString()
+        ? computeNextRun(schedules[idx].interval)
         : schedules[idx].nextRunAt,
     }
     schedules[idx] = updated
@@ -624,7 +623,7 @@ export class BackupService {
     schedules[idx] = {
       ...sch,
       lastRunAt: new Date(now).toISOString(),
-      nextRunAt: new Date(now + INTERVAL_MS[sch.interval]).toISOString(),
+      nextRunAt: computeNextRun(sch.interval, now),
     }
     this.writeSchedules(config, schedules)
     return snapshot
@@ -638,9 +637,7 @@ export class BackupService {
 
     for (let i = 0; i < schedules.length; i += 1) {
       const sch = schedules[i]
-      if (!sch.enabled) continue
-      const dueAt = Date.parse(sch.nextRunAt)
-      if (!Number.isFinite(dueAt) || dueAt > now) continue
+      if (!isScheduleDue(sch, now)) continue
 
       const adapter = connectionService
         .list(config)
@@ -649,7 +646,7 @@ export class BackupService {
         // Reschedule slightly ahead if connection isn't connected right now
         schedules[i] = {
           ...sch,
-          nextRunAt: new Date(now + 5 * 60 * 1000).toISOString(),
+          nextRunAt: new Date(now + retryDelayMs()).toISOString(),
         }
         changed = true
         continue
@@ -665,7 +662,7 @@ export class BackupService {
         schedules[i] = {
           ...sch,
           lastRunAt: new Date(now).toISOString(),
-          nextRunAt: new Date(now + INTERVAL_MS[sch.interval]).toISOString(),
+          nextRunAt: computeNextRun(sch.interval, now),
         }
         changed = true
       } catch (error) {

@@ -1,16 +1,20 @@
+import { QueryEngine, supports } from '@datapro/core'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { connectionService } from './connectionService.js'
 
-interface ActiveQueryEntry {
-  queryId: string
-  connectionId: string
-  startedAt: number
-  cancelled: boolean
-  rejectActive?: (reason: Error) => void
-}
+/**
+ * Pembungkus tipis di atas `QueryEngine` milik `@datapro/core`.
+ *
+ * Registri, batas waktu, dan mekanisme pembatalan ada di paket core (teruji
+ * tanpa Fastify). Yang tersisa di sini hanya bagian yang butuh koneksi
+ * database: `KILL QUERY` untuk MySQL/MariaDB dan `pg_cancel_backend()` untuk
+ * PostgreSQL, dijaga oleh kemampuan `serverSideCancel`.
+ */
+const queryEngine = new QueryEngine()
 
 class QueryCancellationService {
-  private readonly activeQueries = new Map<string, ActiveQueryEntry>()
+  /** Registri global kueri aktif (dipakai juga oleh lifecycle saat shutdown). */
+  readonly engine = queryEngine
 
   async runWithTimeoutAndCancel<T>(
     queryId: string,
@@ -18,37 +22,7 @@ class QueryCancellationService {
     timeoutMs: number | undefined,
     runner: () => Promise<T>,
   ): Promise<T> {
-    const entry: ActiveQueryEntry = {
-      queryId,
-      connectionId,
-      startedAt: Date.now(),
-      cancelled: false,
-    }
-    this.activeQueries.set(queryId, entry)
-
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    try {
-      const abortPromise = new Promise<never>((_resolve, reject) => {
-        entry.rejectActive = reject
-        if (timeoutMs && timeoutMs > 0) {
-          timer = setTimeout(() => {
-            entry.cancelled = true
-            reject(
-              new Error(
-                `Eksekusi query melewati batas waktu (${Math.round(timeoutMs / 1000)} detik).`,
-              ),
-            )
-          }, timeoutMs)
-          timer.unref()
-        }
-      })
-
-      return await Promise.race([runner(), abortPromise])
-    } finally {
-      if (timer) clearTimeout(timer)
-      this.activeQueries.delete(queryId)
-    }
+    return queryEngine.run({ queryId, connectionId, timeoutMs, runner })
   }
 
   async cancel(
@@ -56,24 +30,23 @@ class QueryCancellationService {
     connectionId: string,
     queryId: string,
   ): Promise<{ cancelled: boolean; message: string }> {
-    const entry = this.activeQueries.get(queryId)
-    if (!entry || entry.connectionId !== connectionId) {
+    const outcome = queryEngine.cancel(queryId, connectionId)
+    if (!outcome.cancelled) {
       return {
         cancelled: false,
         message: 'Query sudah selesai atau tidak ditemukan.',
       }
     }
 
-    entry.cancelled = true
-    entry.rejectActive?.(new Error('Eksekusi query dibatalkan oleh pengguna.'))
-    this.activeQueries.delete(queryId)
-
-    // Best-effort server-side cancellation for MySQL/MariaDB/PostgreSQL
+    // Pembatalan sisi klien sudah terjadi; ini upaya terbaik agar server
+    // database ikut menghentikan pekerjaannya.
     try {
       const { adapter, record } = connectionService.getConnectedAdapter(
         config,
         connectionId,
       )
+      if (!supports(record.engine, 'serverSideCancel')) return this.ok()
+
       if (record.engine === 'postgresql') {
         await adapter.executeQuery(
           connectionId,
@@ -83,15 +56,12 @@ class QueryCancellationService {
              AND state = 'active'
              AND pid <> pg_backend_pid();`,
         )
-      } else if (record.engine === 'mysql' || record.engine === 'mariadb') {
-        const list = await adapter.executeQuery(
-          connectionId,
-          'SHOW PROCESSLIST;',
-        )
+      } else {
+        const list = await adapter.executeQuery(connectionId, 'SHOW PROCESSLIST;')
         const targetRow = list.rows.find(
-          (r) =>
-            String(r.Command ?? '').toLowerCase() === 'query' &&
-            Number(r.Id) > 0,
+          (row) =>
+            String(row.Command ?? '').toLowerCase() === 'query' &&
+            Number(row.Id) > 0,
         )
         if (targetRow?.Id) {
           await adapter.executeQuery(
@@ -101,9 +71,13 @@ class QueryCancellationService {
         }
       }
     } catch {
-      // Best-effort cancellation; client promise is already aborted
+      // Best-effort: promise milik klien sudah dibatalkan di atas.
     }
 
+    return this.ok()
+  }
+
+  private ok(): { cancelled: boolean; message: string } {
     return {
       cancelled: true,
       message: 'Permintaan pembatalan query dikirim.',

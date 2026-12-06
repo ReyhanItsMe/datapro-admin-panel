@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Loader2, ShieldCheck } from 'lucide-react'
+import { themeCssVariables, themeTokens } from '@datapro/ui/themes'
 import { ApiClientError } from '../../services/apiClient'
 import { pluginsService } from '../../services/dataproService'
 import { selectResolvedTheme, useThemeStore } from '../../stores/themeStore'
@@ -15,6 +16,8 @@ function buildSandboxSrcDoc(params: {
   theme: 'light' | 'dark'
   bundleCode: string
 }): string {
+  const tokens = themeTokens[params.theme]
+
   const safeContext = JSON.stringify({
     pluginId: params.plugin.id,
     theme: params.theme,
@@ -33,11 +36,14 @@ function buildSandboxSrcDoc(params: {
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;" />
   <style>
     * { box-sizing: border-box; }
+    :root { ${themeCssVariables(params.theme)} }
     html, body {
       margin: 0;
       padding: 0;
-      background: ${params.theme === 'dark' ? '#141414' : '#ffffff'};
-      color: ${params.theme === 'dark' ? '#f5f5f5' : '#111111'};
+      background: ${tokens.background};
+      color: ${tokens.text};
+      font-family: ${tokens.fontFamily};
+      font-size: ${tokens.fontSizeBase};
     }
   </style>
 </head>

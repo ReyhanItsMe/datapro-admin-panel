@@ -6,10 +6,12 @@ import { createAuthPreHandler } from '../hooks/authGuard.js'
 import { connectionService } from '../services/connectionService.js'
 import {
   DELIMITER_BY_FORMAT,
+  parseDelimitedRows,
+  parseJsonRows,
   resolveColumns,
   serializeDelimited,
   type DelimitedFormat,
-} from '../utils/delimitedSerializer.js'
+} from '@datapro/import-export'
 
 const exportSchema = z.object({
   connectionId: z.string().min(1),
@@ -60,75 +62,6 @@ function escapeXml(value: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
-}
-
-function parseDelimitedRows(
-  raw: string,
-  delimiter: string,
-): Array<Record<string, string>> {
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'))
-  if (lines.length < 2) return []
-
-  const splitLine = (line: string): string[] => {
-    if (delimiter === '\t') return line.split('\t')
-    const out: string[] = []
-    let cur = ''
-    let inQuotes = false
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i]
-      if (ch === '"') {
-        if (inQuotes && line[i + 1] === '"') {
-          cur += '"'
-          i += 1
-        } else {
-          inQuotes = !inQuotes
-        }
-      } else if (ch === delimiter && !inQuotes) {
-        out.push(cur)
-        cur = ''
-      } else {
-        cur += ch
-      }
-    }
-    out.push(cur)
-    return out
-  }
-
-  const headers = splitLine(lines[0]).map((h) => h.trim())
-  const rows: Array<Record<string, string>> = []
-  for (let i = 1; i < lines.length; i += 1) {
-    const vals = splitLine(lines[i])
-    const obj: Record<string, string> = {}
-    headers.forEach((h, idx) => {
-      if (h) obj[h] = vals[idx] ?? ''
-    })
-    rows.push(obj)
-  }
-  return rows
-}
-
-function parseJsonRows(
-  raw: string,
-  tableName?: string,
-): Array<Record<string, unknown>> {
-  const jsonParsed = JSON.parse(raw) as unknown
-  if (Array.isArray(jsonParsed)) {
-    return jsonParsed as Array<Record<string, unknown>>
-  }
-  if (jsonParsed && typeof jsonParsed === 'object') {
-    const rec = jsonParsed as Record<string, unknown>
-    if (tableName && Array.isArray(rec[tableName])) {
-      return rec[tableName] as Array<Record<string, unknown>>
-    }
-    const firstArr = Object.values(rec).find((v) => Array.isArray(v))
-    if (Array.isArray(firstArr)) {
-      return firstArr as Array<Record<string, unknown>>
-    }
-  }
-  return []
 }
 
 function parseXlsxRows(
@@ -387,9 +320,9 @@ export function registerImportExportRoutes(
         } else if (parsed.data.format === 'json') {
           rows = parseJsonRows(parsed.data.content ?? '', parsed.data.tableName)
         } else if (parsed.data.format === 'csv') {
-          rows = parseDelimitedRows(parsed.data.content ?? '', ',')
+          rows = parseDelimitedRows(parsed.data.content ?? '', { delimiter: ',' })
         } else if (parsed.data.format === 'tsv') {
-          rows = parseDelimitedRows(parsed.data.content ?? '', '\t')
+          rows = parseDelimitedRows(parsed.data.content ?? '', { delimiter: '\t' })
         }
 
         const columns = rows[0] ? Object.keys(rows[0]) : []
@@ -480,9 +413,9 @@ export function registerImportExportRoutes(
             parsed.data.tableName,
           )
         } else if (parsed.data.format === 'csv') {
-          rows = parseDelimitedRows(parsed.data.content ?? '', ',')
+          rows = parseDelimitedRows(parsed.data.content ?? '', { delimiter: ',' })
         } else if (parsed.data.format === 'tsv') {
-          rows = parseDelimitedRows(parsed.data.content ?? '', '\t')
+          rows = parseDelimitedRows(parsed.data.content ?? '', { delimiter: '\t' })
         }
 
         if (rows.length === 0) {

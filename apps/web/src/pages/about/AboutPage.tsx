@@ -22,7 +22,7 @@ export function AboutPage() {
                 DataPro Admin Panel
               </h2>
               <span className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 font-mono text-xs font-medium dark:border-neutral-800 dark:bg-[#181818]">
-                v0.27.0
+                v1.0.0
               </span>
               <span className="rounded-md bg-neutral-950 px-2 py-0.5 text-[11px] font-medium text-white dark:bg-white dark:text-neutral-950">
                 Community Edition

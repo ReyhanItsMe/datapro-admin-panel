@@ -1,6 +1,8 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { PERMISSIONS } from '@datapro/plugin-sdk'
 import * as esbuild from 'esbuild'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { connectionService } from './connectionService.js'
@@ -161,6 +163,55 @@ function callHost(action, payload) {
 })();
 `
 
+const requireFromLoader = createRequire(import.meta.url)
+
+/**
+ * Paket workspace yang boleh diimpor plugin. Semuanya **di-bundle** oleh
+ * esbuild ke dalam `server.bundle.js` / `client.js`, jadi plugin tetap tidak
+ * butuh jaringan saat runtime — sama seperti sebelum SDK ada.
+ */
+const ALLOWED_WORKSPACE_IMPORT = /^@datapro\/(?:plugin-sdk|ui)(?:\/[\w./-]+)?$/u
+
+let cachedWorkspaceRoots: string[] | null = null
+
+/**
+ * Folder paket workspace yang boleh ikut di-bundle ke dalam plugin
+ * (`packages/plugin-sdk`, `packages/ui`). Dipakai sebagai batas kedua saat
+ * esbuild menelusuri import relatif **di dalam** paket tersebut.
+ */
+function workspacePackageRoots(): string[] {
+  if (cachedWorkspaceRoots) return cachedWorkspaceRoots
+  const roots: string[] = []
+  for (const specifier of ['@datapro/plugin-sdk', '@datapro/ui']) {
+    try {
+      const entry = fs.realpathSync(requireFromLoader.resolve(specifier))
+      // <paket>/dist/index.js → <paket>
+      roots.push(path.dirname(path.dirname(entry)))
+    } catch {
+      // Paket belum dibangun; plugin akan menerima galat jelas saat bundling.
+    }
+  }
+  cachedWorkspaceRoots = roots
+  return roots
+}
+
+function isInsideAnyRoot(target: string, roots: readonly string[]): boolean {
+  return roots.some(
+    (root) => target === root || target.startsWith(`${root}${path.sep}`),
+  )
+}
+
+function resolveWorkspaceImport(specifier: string): string | null {
+  try {
+    const real = fs.realpathSync(requireFromLoader.resolve(specifier))
+    // Bertahan pada paket di dalam repo (workspace `packages/`), bukan paket
+    // npm pihak ketiga yang kebetulan bernama @datapro/*.
+    return real.includes(`${path.sep}packages${path.sep}`) ? real : null
+  } catch {
+    return null
+  }
+}
+
 function makeContainedImportPlugin(pluginRootAbs: string): esbuild.Plugin {
   const realRoot = fs.realpathSync(pluginRootAbs)
   return {
@@ -171,10 +222,21 @@ function makeContainedImportPlugin(pluginRootAbs: string): esbuild.Plugin {
           return null
         }
         if (!args.path.startsWith('./') && !args.path.startsWith('../')) {
+          if (ALLOWED_WORKSPACE_IMPORT.test(args.path)) {
+            const resolved = resolveWorkspaceImport(args.path)
+            if (resolved) return { path: resolved }
+            return {
+              errors: [
+                {
+                  text: `Paket "${args.path}" tidak ditemukan. Jalankan \`npm run build:packages\` lebih dulu.`,
+                },
+              ],
+            }
+          }
           return {
             errors: [
               {
-                text: `Import eksternal "${args.path}" dilarang di dalam sandbox plugin.`,
+                text: `Import eksternal "${args.path}" dilarang di dalam sandbox plugin. Gunakan @datapro/plugin-sdk atau @datapro/ui.`,
               },
             ],
           }
@@ -203,7 +265,10 @@ function makeContainedImportPlugin(pluginRootAbs: string): esbuild.Plugin {
           }
         }
         const realFound = fs.realpathSync(found)
-        if (!realFound.startsWith(`${realRoot}${path.sep}`)) {
+        // Dua batas yang diizinkan: folder plugin itu sendiri, atau paket
+        // workspace yang memang boleh dipakai plugin (SDK & UI).
+        const allowedRoots = [realRoot, ...workspacePackageRoots()]
+        if (!isInsideAnyRoot(realFound, allowedRoots)) {
           return {
             errors: [
               {
@@ -292,14 +357,14 @@ export class PluginLoaderService {
           ? payload.level
           : 'info'
       const msg = String(payload.message ?? '').slice(0, 400)
-      if (perms.has('monitoring:write')) {
+      if (perms.has(PERMISSIONS.MONITORING_WRITE)) {
         monitoringService.recordLog(level, `plugin:${plugin.id}`, msg)
       }
       return true
     }
 
     if (action === 'storage.get' || action === 'storage.set') {
-      if (!perms.has('storage:plugin')) {
+      if (!perms.has(PERMISSIONS.STORAGE_PLUGIN)) {
         throw new Error('Permission "storage:plugin" diperlukan.')
       }
       const key = String(payload.key ?? '').trim()
@@ -332,7 +397,10 @@ export class PluginLoaderService {
     }
 
     if (action === 'db.listConnections') {
-      if (!perms.has('metadata:read') && !perms.has('query:execute')) {
+      if (
+        !perms.has(PERMISSIONS.METADATA_READ) &&
+        !perms.has(PERMISSIONS.QUERY_EXECUTE)
+      ) {
         throw new Error('Permission "metadata:read" diperlukan.')
       }
       return connectionService.list(config).map((c) => ({
@@ -345,8 +413,8 @@ export class PluginLoaderService {
     }
 
     if (action === 'db.query') {
-      const canRead = perms.has('metadata:read')
-      const canExec = perms.has('query:execute')
+      const canRead = perms.has(PERMISSIONS.METADATA_READ)
+      const canExec = perms.has(PERMISSIONS.QUERY_EXECUTE)
       if (!canRead && !canExec) {
         throw new Error('Permission "query:execute" atau "metadata:read" diperlukan.')
       }

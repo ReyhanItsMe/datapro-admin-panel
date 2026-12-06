@@ -1,3 +1,5 @@
+import { LifecycleManager } from '@datapro/core'
+import path from 'node:path'
 import { isValidBlowfishSecret } from '@datapro/security'
 import fastifyCookie from '@fastify/cookie'
 import fastifyWebsocket from '@fastify/websocket'
@@ -6,6 +8,7 @@ import {
   loadRuntimeConfig,
   type RuntimeConfig,
 } from '../config/authConfig.js'
+import { registerStaticWeb, resolveWebDistDir } from './staticWeb.js'
 import {
   registerPrdCompatibilityController,
   registerSavedQueryController,
@@ -34,6 +37,9 @@ import { registerQueryHistoryRoutes } from '../routes/queryHistory.js'
 import { registerSettingsRoutes } from '../routes/settings.js'
 import { registerSystemRoutes } from '../routes/system.js'
 import { backupService } from '../services/backupService.js'
+import { connectionService } from '../services/connectionService.js'
+import { queryCancellationService } from '../services/queryCancellationService.js'
+import { sshTunnelService } from '../services/sshTunnelService.js'
 import { createLoggerRedactOptions } from '../utils/secretRedactor.js'
 import { registerMonitoringWebsocket } from '../websocket/monitoringWs.js'
 
@@ -127,13 +133,67 @@ export function createServer(options: CreateServerOptions = {}) {
     registerTableEditorController(instance, getConfig)
   })
 
-  const schedulerTimer = setInterval(() => {
-    void backupService.runDueSchedules(getConfig())
-  }, 60_000)
-  schedulerTimer.unref()
+  /**
+   * Siklus hidup: scheduler backup hanya hidup di antara start dan stop, dan
+   * saat server dimatikan semua sumber daya dilepas dengan urutan LIFO
+   * (kueri aktif → koneksi database → tunnel SSH → scheduler).
+   */
+  const lifecycle = new LifecycleManager({
+    log: (level, message) => app.log[level](message),
+  })
+  let schedulerTimer: ReturnType<typeof setInterval> | null = null
+
+  lifecycle.onStart('backup-scheduler', () => {
+    schedulerTimer = setInterval(() => {
+      void backupService.runDueSchedules(getConfig())
+    }, 60_000)
+    schedulerTimer.unref()
+  })
+
+  lifecycle.onStop('backup-scheduler', () => {
+    if (schedulerTimer) clearInterval(schedulerTimer)
+    schedulerTimer = null
+  })
+
+  lifecycle.onStop('ssh-tunnels', async () => {
+    const closed = await sshTunnelService.closeAll()
+    if (closed > 0) app.log.info(`lifecycle stop: ${closed} tunnel SSH ditutup.`)
+  })
+
+  lifecycle.onStop('database-connections', async () => {
+    const closed = await connectionService.disconnectAll(getConfig())
+    if (closed > 0) {
+      app.log.info(`lifecycle stop: ${closed} koneksi database diputus.`)
+    }
+  })
+
+  // Didaftarkan **setelah** koneksi karena stop berjalan LIFO: kueri aktif
+  // harus dibatalkan selagi handle koneksinya masih hidup.
+  lifecycle.onStop('active-queries', () => {
+    const cancelled = queryCancellationService.engine.clear()
+    if (cancelled > 0) {
+      app.log.warn(`lifecycle stop: ${cancelled} kueri aktif dibatalkan.`)
+    }
+  })
+
+  // Sajikan UI hasil build bila ada (satu port untuk UI + API).
+  const repoRoot = path.resolve(import.meta.dirname, '../../../..')
+  const staticWeb = registerStaticWeb(app, { distDir: resolveWebDistDir(repoRoot) })
+  if (staticWeb.enabled) {
+    app.log.info(`UI web disajikan dari ${staticWeb.root}`)
+  } else {
+    app.log.info('Hasil build web belum ada — server berjalan sebagai API saja.')
+  }
+
+  void lifecycle.start()
 
   app.addHook('onClose', async () => {
-    clearInterval(schedulerTimer)
+    const report = await lifecycle.stop()
+    for (const failure of report.failures) {
+      app.log.error(
+        `lifecycle stop: "${failure.name}" gagal — ${failure.error.message}`,
+      )
+    }
   })
 
   return app

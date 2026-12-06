@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { MariaDbAdapter } from '@datapro/adapter-mariadb'
+import { AdapterRegistry, adapterEntries } from '@datapro/core'
 import { MongoAdapter } from '@datapro/adapter-mongodb'
 import { MysqlAdapter } from '@datapro/adapter-mysql'
 import { PostgresAdapter } from '@datapro/adapter-postgresql'
@@ -105,7 +106,33 @@ export interface UpsertConnectionInput {
 }
 
 export class ConnectionService {
-  private readonly adapters = new Map<string, DatabaseAdapter>()
+  /**
+   * Engine → adapter, dikelola `AdapterRegistry` (@datapro/core).
+   * Menambah engine baru cukup satu entri di sini — tidak ada rantai if/else
+   * lagi, dan adapter tetap dibuat malas + di-cache satu instance per engine.
+   */
+  private readonly registry: AdapterRegistry
+
+  constructor() {
+    this.registry = new AdapterRegistry(
+      adapterEntries([
+        {
+          engine: 'sqlite',
+          create: () => new SqliteAdapter({ baseDir: this.getBaseDir() }),
+        },
+        {
+          engine: 'mysql',
+          create: () => new MysqlAdapter({ engine: 'mysql' }),
+        },
+        // Adapter MariaDB menambal dialek MariaDB (utf8mb4, dateStrings,
+        // pemetaan error, deteksi versi/kapabilitas) di atas protokol MySQL.
+        { engine: 'mariadb', create: () => new MariaDbAdapter() },
+        { engine: 'postgresql', create: () => new PostgresAdapter() },
+        { engine: 'mongodb', create: () => new MongoAdapter() },
+        { engine: 'redis', create: () => new RedisAdapter() },
+      ]),
+    )
+  }
 
   private getBaseDir(): string {
     return path.dirname(resolveConfigPath())
@@ -116,57 +143,12 @@ export class ConnectionService {
   }
 
   getAdapter(engine: DatabaseEngineId): DatabaseAdapter | null {
-    if (engine === 'sqlite') {
-      let adapter = this.adapters.get('sqlite')
-      if (!adapter) {
-        adapter = new SqliteAdapter({ baseDir: this.getBaseDir() })
-        this.adapters.set('sqlite', adapter)
-      }
-      return adapter
-    }
-    if (engine === 'mysql') {
-      let adapter = this.adapters.get('mysql')
-      if (!adapter) {
-        adapter = new MysqlAdapter({ engine: 'mysql' })
-        this.adapters.set('mysql', adapter)
-      }
-      return adapter
-    }
-    if (engine === 'mariadb') {
-      let adapter = this.adapters.get('mariadb')
-      if (!adapter) {
-        // Adapter MariaDB menambal dialek MariaDB (utf8mb4, dateStrings,
-        // pemetaan error, deteksi versi/kapabilitas) di atas protokol MySQL.
-        adapter = new MariaDbAdapter()
-        this.adapters.set('mariadb', adapter)
-      }
-      return adapter
-    }
-    if (engine === 'postgresql') {
-      let adapter = this.adapters.get('postgresql')
-      if (!adapter) {
-        adapter = new PostgresAdapter()
-        this.adapters.set('postgresql', adapter)
-      }
-      return adapter
-    }
-    if (engine === 'mongodb') {
-      let adapter = this.adapters.get('mongodb')
-      if (!adapter) {
-        adapter = new MongoAdapter()
-        this.adapters.set('mongodb', adapter)
-      }
-      return adapter
-    }
-    if (engine === 'redis') {
-      let adapter = this.adapters.get('redis')
-      if (!adapter) {
-        adapter = new RedisAdapter()
-        this.adapters.set('redis', adapter)
-      }
-      return adapter
-    }
-    return null
+    return this.registry.get(engine)
+  }
+
+  /** Engine yang punya adapter terdaftar (dipakai endpoint capability & uji). */
+  listSupportedEngines(): DatabaseEngineId[] {
+    return this.registry.listEngines()
   }
 
   private readRecords(config: RuntimeConfig): StoredConnectionRecord[] {
@@ -568,6 +550,24 @@ export class ConnectionService {
     await sshTunnelService.closeTunnel(id)
 
     return this.toPublicProfile(record)
+  }
+
+  /**
+   * Putuskan semua koneksi aktif lalu tutup tunnel-nya.
+   * Dipakai `lifecycle.onStop` saat server menerima SIGINT/SIGTERM.
+   */
+  async disconnectAll(config: RuntimeConfig): Promise<number> {
+    const connected = this.list(config).filter((profile) => profile.status === 'connected')
+    let closed = 0
+    for (const profile of connected) {
+      try {
+        await this.disconnect(config, profile.id)
+        closed += 1
+      } catch {
+        // Satu koneksi yang gagal ditutup tidak boleh menghalangi sisanya.
+      }
+    }
+    return closed
   }
 
   getConnectedAdapter(

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { supports } from '@datapro/core'
 import { Link } from '@tanstack/react-router'
 import {
   KeyRound,
@@ -463,8 +464,7 @@ export function UsersPage() {
             />
           </div>
 
-          {activeConnection?.engine === 'mysql' ||
-          activeConnection?.engine === 'mariadb' ? (
+          {supports(activeConnection?.engine, 'userHostScope') ? (
             <div>
               <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
                 Host Scope

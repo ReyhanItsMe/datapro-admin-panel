@@ -5,9 +5,20 @@ services:
     ports:
       - '8080:8080'
     volumes:
+      # Data pengguna (profil koneksi, backup, hasil ekspor, file SQLite).
       - ./storage:/app/storage
-      - ./config.json:/app/config.json
+      # Konfigurasi disimpan di volume terpisah agar tidak hilang saat image
+      # dibangun ulang. Isi awal dibuat otomatis oleh wizard.
+      - datapro-config:/app/config
     environment:
       - NODE_ENV=production
       - LOG_LEVEL=info
+      - DATAPRO_HOST=0.0.0.0
+      - DATAPRO_PORT=8080
+      - DATAPRO_CONFIG_PATH=/app/config/datapro.config.json
+      # Kosongkan untuk mode tanpa password (hanya aman di localhost).
+      - DATAPRO_ADMIN_PASSWORD=${DATAPRO_ADMIN_PASSWORD:-}
     restart: unless-stopped
+
+volumes:
+  datapro-config:

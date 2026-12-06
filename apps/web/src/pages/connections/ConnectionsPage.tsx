@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { ConfirmDialog } from '../../components/dialogs/ConfirmDialog'
+import { applyEngineDefaults, connectionDefaultsFor, supports } from '@datapro/core'
 import { CustomModal } from '../../components/dialogs/CustomModal'
 import { SqliteFileBrowserModal } from '../../components/dialogs/SqliteFileBrowserModal'
 import {
@@ -106,13 +107,13 @@ const GROUP_FORM_OPTIONS: SelectOption<ConnectionGroup>[] = [
   { value: 'Production', label: 'Production' },
 ]
 
-const DEFAULT_PORTS: Record<ConnectionEngine, string> = {
-  postgresql: '5432',
-  mysql: '3306',
-  mariadb: '3306',
-  mongodb: '27017',
-  redis: '6379',
-  sqlite: '-',
+/**
+ * Port default diambil dari `@datapro/core` (sumber yang sama dengan server),
+ * dengan `-` untuk engine berbasis file agar input tidak membingungkan.
+ */
+function defaultPortLabel(engine: ConnectionEngine): string {
+  const defaults = connectionDefaultsFor(engine)
+  return defaults.requiresFilePath ? '-' : String(defaults.port)
 }
 
 function createEmptyForm(): ConnectionFormValues {
@@ -232,32 +233,18 @@ export function ConnectionsPage() {
   }
 
   const handleEngineChange = (engine: ConnectionEngine) => {
-    setFormValues((prev) => ({
-      ...prev,
-      engine,
-      port: DEFAULT_PORTS[engine],
-      host: engine === 'sqlite' ? 'localhost' : prev.host || '127.0.0.1',
-      database:
-        engine === 'sqlite'
-          ? prev.database || 'main'
-          : engine === 'redis'
-            ? '0'
-            : engine === 'mongodb'
-              ? prev.database === 'main' || prev.database === '0' || !prev.database
-                ? 'test'
-                : prev.database
-              : prev.database === 'main' || prev.database === '0'
-                ? ''
-                : prev.database,
-      username:
-        engine === 'sqlite'
-          ? 'local'
-          : engine === 'postgresql'
-            ? 'postgres'
-            : engine === 'mongodb' || engine === 'redis'
-              ? ''
-              : 'root',
-    }))
+    setFormValues((prev) => {
+      // host/database/username/port: satu sumber aturan di @datapro/core.
+      const defaults = applyEngineDefaults(engine, prev)
+      return {
+        ...prev,
+        engine,
+        host: defaults.host,
+        port: defaultPortLabel(engine),
+        database: defaults.database,
+        username: defaults.username,
+      }
+    })
   }
 
   const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -277,30 +264,25 @@ export function ConnectionsPage() {
     }
 
     const data = parsed.data
+    const defaults = connectionDefaultsFor(data.engine)
     const payload = {
       name: data.name,
       engine: data.engine,
       group: data.group,
-      host: data.engine === 'sqlite' ? 'localhost' : (data.host ?? '127.0.0.1'),
-      port:
-        data.engine === 'sqlite'
-          ? 0
-          : Number(data.port ?? DEFAULT_PORTS[data.engine]),
+      host: defaults.requiresFilePath ? defaults.host : (data.host ?? defaults.host),
+      port: defaults.requiresFilePath ? 0 : Number(data.port ?? defaults.port),
       database: data.database,
-      username:
-        data.engine === 'sqlite'
-          ? 'local'
-          : data.engine === 'mongodb' || data.engine === 'redis'
-            ? (data.username ?? '')
-            : (data.username ?? 'root'),
+      username: data.username ?? defaults.username,
       password: data.password,
-      filePath: data.engine === 'sqlite' ? data.filePath : undefined,
+      filePath: defaults.requiresFilePath ? data.filePath : undefined,
       ssl: data.ssl,
       sslCa: data.ssl && data.sslCa ? data.sslCa : undefined,
       sslCert: data.ssl && data.sslCert ? data.sslCert : undefined,
       sslKey: data.ssl && data.sslKey ? data.sslKey : undefined,
       sslRejectUnauthorized: data.ssl ? data.sslRejectUnauthorized : undefined,
-      sshEnabled: data.engine === 'sqlite' ? false : Boolean(data.sshEnabled),
+      sshEnabled: supports(data.engine, 'structuredSql')
+        ? Boolean(data.sshEnabled)
+        : false,
       sshHost: data.sshEnabled ? data.sshHost : undefined,
       sshPort: data.sshEnabled && data.sshPort ? Number(data.sshPort) : undefined,
       sshUsername: data.sshEnabled ? data.sshUsername : undefined,
@@ -528,7 +510,7 @@ export function ConnectionsPage() {
                           </span>
                         </div>
                         <p className="mt-0.5 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                          {conn.engine === 'sqlite'
+                          {connectionDefaultsFor(conn.engine).requiresFilePath
                             ? conn.filePath
                             : `${conn.host}:${conn.port} · ${conn.database}`}
                         </p>
@@ -679,7 +661,7 @@ export function ConnectionsPage() {
             />
           </div>
 
-          {formValues.engine === 'sqlite' ? (
+          {connectionDefaultsFor(formValues.engine).requiresFilePath ? (
             <div>
               <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
                 Path File SQLite
@@ -790,12 +772,11 @@ export function ConnectionsPage() {
               ) : null}
             </div>
 
-            {formValues.engine !== 'sqlite' ? (
+            {!connectionDefaultsFor(formValues.engine).requiresFilePath ? (
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-neutral-700 dark:text-neutral-300">
                   Username{' '}
-                  {formValues.engine === 'mongodb' ||
-                  formValues.engine === 'redis'
+                  {connectionDefaultsFor(formValues.engine).authMode === 'optional'
                     ? '(Opsional)'
                     : ''}
                 </label>
@@ -809,12 +790,9 @@ export function ConnectionsPage() {
                     }))
                   }
                   placeholder={
-                    formValues.engine === 'postgresql'
-                      ? 'postgres'
-                      : formValues.engine === 'mongodb' ||
-                          formValues.engine === 'redis'
-                        ? 'Kosongkan jika lokal tanpa auth'
-                        : 'root'
+                    connectionDefaultsFor(formValues.engine).authMode === 'optional'
+                      ? 'Kosongkan jika lokal tanpa auth'
+                      : connectionDefaultsFor(formValues.engine).username || 'root'
                   }
                   className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-800 dark:bg-[#181818] dark:text-white dark:focus:border-white"
                 />

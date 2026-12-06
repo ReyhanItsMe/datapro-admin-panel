@@ -128,6 +128,13 @@ class SshTunnelService {
     }
   }
 
+  /** Tutup semua tunnel aktif (dipakai saat server dimatikan). */
+  async closeAll(): Promise<number> {
+    const ids = [...this.tunnels.keys()]
+    await Promise.all(ids.map((id) => this.closeTunnel(id)))
+    return ids.length
+  }
+
   getTunnelEndpoint(
     connectionId: string,
   ): { localHost: string; localPort: number } | null {

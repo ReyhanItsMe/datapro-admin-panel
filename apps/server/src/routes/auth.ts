@@ -105,7 +105,12 @@ export function registerAuthRoutes(
 
     const { username, password } = parsed.data
 
-    if (!config.auth.allowNoPassword && password.length === 0) {
+    // Mode tanpa password hanya sah bila memang belum ada password tersimpan.
+    // Tanpa penjagaan ini, konfigurasi dengan password + allowNoPassword=true
+    // masih bisa dimasuki dengan password kosong.
+    const noPasswordMode = config.auth.allowNoPassword && config.auth.password.length === 0
+
+    if (!noPasswordMode && password.length === 0) {
       return reply.status(400).send({
         success: false,
         code: 'PASSWORD_REQUIRED',
@@ -125,7 +130,7 @@ export function registerAuthRoutes(
 
     let passwordMatches: boolean
 
-    if (config.auth.allowNoPassword && password.length === 0) {
+    if (noPasswordMode) {
       passwordMatches = true
     } else if (config.auth.encryptedPassword) {
       if (!isEncryptedPasswordFormat(config.auth.password)) {

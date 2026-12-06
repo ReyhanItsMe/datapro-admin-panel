@@ -81,16 +81,12 @@ const PRIMARY_FEATURES: FeatureMenuItem[] = [
     label: 'Table Editor',
     icon: Table2,
     to: ROUTES.TABLE_EDITOR,
-    badge: 'NEW',
-    badgeTitle: 'Editor baris & kolom tanpa menulis SQL',
   },
   {
     id: 'schema-diff',
     label: 'Schema Diff',
     icon: GitCompareArrows,
     to: ROUTES.SCHEMA_DIFF,
-    badge: 'NEW',
-    badgeTitle: 'Bandingkan struktur tabel antar koneksi',
   },
 ]
 
