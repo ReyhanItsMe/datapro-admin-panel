@@ -5,6 +5,136 @@ All notable changes to **DataPro Admin Panel** are documented in this file.
 The format follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH` (`x.*.*`, `*.x.*`, `*.*.x`).  
 Per project policy, **every update** (`x.*.*`, `*.x.*`, or `*.*.x`) must update this changelog and the relevant files in `docs/`.
 
+## [1.2.0] - 2026-12-04
+
+### Added
+- **`npx create-datapro` — pemasangan tanpa `git clone`.** Paket baru
+  `packages/create-datapro` (6,9 KB, tanpa dependensi) mengunduh rilis dari registry npm,
+  mengekstraknya, memulihkan `package-lock.json` dari tag rilis, lalu menjalankan `npm install`.
+  Setelah itu `npm start` mengurus wizard, build, dan server.
+  - Ekstraksi `.tar.gz` dilakukan di JavaScript, jadi tidak butuh `git` maupun `tar` — jalan di
+    Linux, macOS, Windows, Termux.
+  - Sumber unduhan: registry npm lebih dulu, tarball tag GitHub sebagai cadangan.
+  - `DATAPRO_REGISTRY` bisa diarahkan ke registry lain (mis. Verdaccio).
+  - Opsi: `--version`, `--skip-install`, `--force`, `--yes`, `--help`.
+- **`docs/development/PUBLISHING.md`** — checklist rilis dua paket, verifikasi pasca-terbit,
+  jebakan yang perlu diingat (tag wajib, lockfile tidak ikut ter-publish), dan cara membatalkan rilis.
+- README: bagian **"Install from npm (no `git clone`)"** di atas Quick start.
+
+### Changed
+- `package.json` root tidak lagi `private`, dengan `publishConfig.access: public`, deskripsi, dan
+  kata kunci — supaya paket aplikasi bisa diterbitkan ke npm.
+- **`package-lock.json` tidak pernah ikut tarball npm** (perilaku npm). Tanpa penanganan khusus,
+  instalasi lewat scaffolder akan me-resolve ulang seluruh pohon dependensi — persis kondisi yang
+  memicu bug arborist `edgesOut` saat lockfile kosong. Karena itu scaffolder mengambil lockfile dari
+  `raw.githubusercontent.com/…/v<versi>/package-lock.json`; bila tag belum ada, instalasi tetap
+  berjalan tanpa lockfile dan `npm start` memperbaiki sendiri.
+
+### Catatan
+- `datapro-admin-panel` **tidak** dimaksudkan untuk `npm install` biasa: dependensi internal
+  (`"@datapro/contracts": "*"`) hanya valid di dalam struktur workspace, sehingga pemasangan sebagai
+  dependensi akan berakhir `404` seperti v1.0.0. `create-datapro` mengekstrak arsip, bukan memasangnya
+  sebagai dependensi.
+
+## [1.1.1] - 2026-12-04
+
+### Fixed
+- **`npm run start:prod` bisa menyajikan kode usang tanpa peringatan.** Perintah ini menjalankan
+  `node apps/server/dist/index.js` apa adanya, jadi setelah `git pull` / mengekstrak rilis baru
+  tanpa `npm run build`, server tetap berjalan dengan kode lama — log dan perilakunya versi lama,
+  padahal `package.json` sudah versi baru. Sekarang `start:prod` memeriksa kesegaran build lebih
+  dulu dan membangun ulang bila perlu (perilaku sama dengan `npm start`). Untuk benar-benar tanpa
+  pemeriksaan, jalankan `node apps/server/dist/index.js` langsung.
+- **Build usang kini terdeteksi dari versi, bukan hanya mtime.** Setiap build server menulis
+  `apps/server/dist/build-info.json` (`version`, `builtAt`, `node`). `npm run doctor` dan
+  `scripts/start.mjs` membandingkannya dengan `package.json`, sehingga `dist` lama yang mtime-nya
+  justru lebih baru (mis. hasil ekstrak zip di atas folder lama) tidak lagi dianggap mutakhir.
+- **Peringatan di dalam server**: bila `APP_VERSION` yang terkompilasi berbeda dari `package.json`,
+  server mencetak `WARN Kode server yang berjalan masih vX, sedangkan sumber sudah vY. Jalankan:
+  npm run build`.
+
+### Changed
+- `npm run doctor` menampilkan versi hasil build, bukan hanya "mutakhir".
+- README: baris `start:prod`, bagian "Run the build without dev mode", dan satu baris troubleshooting
+  ("log masih JSON dua baris per request" → build lama).
+
+### Added
+- Uji: `checkBuildVersion`/`readBuildInfo` (start), `readManifestVersion`/`isBuildStale` (server),
+  plus empat uji `start:prod`/doctor untuk build basi, penanda hilang, dan build yang sudah mutakhir.
+
+## [1.1.0] - 2026-12-04
+
+### Changed
+- **Log terminal dirapikan.** Sebelumnya setiap kejadian ditulis sebagai satu baris JSON pino mentah, dan setiap
+  request menghasilkan **dua** baris (`incoming request` + `request completed`) lengkap dengan dump objek `req`/`res`
+  — termasuk untuk aset statis seperti `.js`, `.css`, dan `.woff2`. Sekarang satu baris per kejadian, satu baris per
+  request, dengan kolom sejajar dan warna per kelas status (hijau `2xx`, sian `3xx`, kuning `4xx`, merah `5xx`).
+- **Banner startup** menggantikan baris-baris lepas: versi, URL, cara login, folder data, folder UI, dan mode log.
+- **Mode ganda**: `pretty` (bawaan saat stdout terminal) dan `json` (bawaan saat di-pipe/container). Dipaksa dengan
+  `LOG_FORMAT=pretty|json`; level dengan `LOG_LEVEL` (`trace`…`fatal`). Image Docker kini menyetel `LOG_FORMAT=json`.
+- **Aset statis turun ke level `debug`**, sehingga satu kali buka dashboard tidak membanjiri terminal; error tetap
+  selalu tampil. Pesan lifecycle `start` juga turun ke `debug` (pesan `stop` tetap `info`).
+- `disableRequestLogging` yang sudah deprecated di Fastify 5.12 diganti `LogController` khusus
+  (`SingleLineLogController`) — tidak ada lagi peringatan deprecation saat server mulai.
+
+### Added
+- **`GET /api/v1/system/info`** dan banner memakai satu sumber versi (`apps/server/src/version.ts`, `APP_VERSION`);
+  uji baru gagal bila konstanta itu menyimpang dari `package.json`.
+- Uji baru: `apps/server/src/logging/logFormat.test.ts`, `requestLog.test.ts`, `logger.test.ts`, `version.test.ts`
+  (format baris, pemotongan path, warna status, buffering antar-potongan, mode json, redaksi, banner).
+
+### Security
+- **Query string tidak pernah masuk log**: `/api/v1/connections?token=…` dicatat sebagai `/api/v1/connections`.
+- **Celah redaksi ditutup**: `createLoggerRedactOptions()` hanya mendaftar pola `*.password`, `*.token`, dan
+  sejenisnya, sehingga field sensitif di **akar** objek log (`{ password: … }`) tidak tersensor dan ikut tercetak.
+  Kini path top-level (`password`, `secret`, `token`, `blowfishSecret`, `authorization`, `cookie`, dst.) juga
+  diredaksi menjadi `[REDACTED]`.
+
+## [1.0.2] - 2026-12-04
+
+### Fixed
+- **Clone baru kini selalu bisa langsung `npm start`**, walau `package-lock.json` di repo masih menunjuk registry
+  untuk paket `@datapro/*`. Sebelum langkah install, `scripts/start.mjs` mengaudit lockfile; bila menemukan entri
+  internal tanpa `"link": true` (atau file yang rusak sintaks), lockfile dipindahkan ke
+  `package-lock.json.bak-<waktu>` lalu install dijalankan ulang — tanpa langkah manual.
+- **Pemulihan saat install gagal berlapis**: (1) install biasa → (2) lockfile dikarantina **dan `node_modules`
+  sisa install lama dibuang** lalu install ulang → (3) `--legacy-peer-deps` → (4) `--max-old-space-size=2048`
+  yang **digabung** dengan `NODE_OPTIONS` yang ada (tidak menimpa flag lain).
+- **Galat npm `Cannot read properties of null (reading 'edgesOut')`**: bug arborist npm 10 saat menyusun *peer set*
+  dari lockfile kosong (terpicu oleh `vitest`). Selain `node_modules` setengah jadi dibersihkan, `npm start` kini
+  jatuh ke `--legacy-peer-deps` sebagai jalan terakhir. Terverifikasi pada clone bersih dengan lockfile rusak:
+  install → build → server hidup, `GET /` = `200`.
+
+### Added
+- **`npm run doctor`** — laporan satu layar: versi Node & npm, kesehatan lockfile (termasuk daftar entri
+  bermasalah), keberadaan `node_modules`, apakah `@datapro/*` benar-benar tertaut ke folder workspace,
+  konfigurasi (username/mode password), dan status hasil build. Kode keluar `1` bila ada yang perlu diperhatikan.
+- **`--dry-run`** pada `npm start` untuk menjalankan seluruh langkah kecuali server (dipakai CI/uji).
+- **`npm run start:prod`** — menjalankan server hasil build saja (`node apps/server/dist/index.js`),
+  tanpa install ulang, tanpa wizard, tanpa Vite. Untuk mesin yang sudah terpasang/bisa langsung dipakai.
+- **README bagian "Run the build without dev mode"**: urutan produksi lengkap (install → setup → build →
+  serve), perintah pembaruan, tabel variabel lingkungan (`DATAPRO_PORT`, `DATAPRO_HOST`,
+  `DATAPRO_CONFIG_PATH`, `DATAPRO_STORAGE_DIR`, `NODE_ENV`), serta contoh unit systemd dan pm2.
+- `tests/start/self-heal.test.ts` — 8 uji yang menirukan repo rusak dengan `npm` palsu di `PATH`: lockfile basi,
+  lockfile rusak sintaks, gagal 404 lalu pulih, OOM 137 lalu pulih, serta kasus tanpa install.
+
+## [1.0.1] - 2026-12-04
+
+### Fixed
+- **`npm install` gagal dengan `404 Not Found - GET /@datapro%2fcontracts`** pada clone baru. Saat seluruh paket
+  dinaikkan ke `1.0.0`, `packages/plugin-sdk` masih mematok `"@datapro/contracts": "0.30.0"`; npm menganggapnya
+  dependensi registry publik (bukan workspace) sehingga permintaan ke npmjs.com berakhir 404. Sekarang dipatok `"*"`
+  (selalu memakai workspace lokal) dan `package-lock.json` diregenerasi — seluruh entri `@datapro/*` di lockfile
+  berbentuk `link` ke folder workspace, tidak ada lagi yang menunjuk registry.
+- **CI tidak akan menangkap kelas bug ini lagi**: `npm ci` pada workflow memvalidasi konsistensi lockfile terhadap
+  manifest, sehingga pin versi internal yang salah langsung gagal sebelum rilis.
+
+### Changed
+- `npm start` kini mencetak saran perbaikan bila `npm install` atau `npm run build` gagal — termasuk kasus 404
+  `@datapro/*` (lockfile basi), kode 137/OOM (Termux & VPS kecil), dan `tsc: not found` (devDependency hilang).
+- README: tiga baris troubleshooting baru untuk ketiga kasus di atas.
+- Semua `package.json` naik ke `1.0.1`.
+
 ## [1.0.0] - 2026-12-04
 
 Rilis publik pertama. Fokus: **pengguna baru bisa `git clone` → `npm start` → langsung pakai**, dan satu proses

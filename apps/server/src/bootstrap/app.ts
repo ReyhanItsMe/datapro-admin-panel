@@ -3,7 +3,11 @@ import path from 'node:path'
 import { isValidBlowfishSecret } from '@datapro/security'
 import fastifyCookie from '@fastify/cookie'
 import fastifyWebsocket from '@fastify/websocket'
-import Fastify from 'fastify'
+import Fastify, {
+  LogController,
+  type FastifyBaseLogger,
+  type FastifyServerOptions,
+} from 'fastify'
 import {
   loadRuntimeConfig,
   type RuntimeConfig,
@@ -40,8 +44,22 @@ import { backupService } from '../services/backupService.js'
 import { connectionService } from '../services/connectionService.js'
 import { queryCancellationService } from '../services/queryCancellationService.js'
 import { sshTunnelService } from '../services/sshTunnelService.js'
-import { createLoggerRedactOptions } from '../utils/secretRedactor.js'
+import { createLogger, describeRequest } from '../logging/index.js'
 import { registerMonitoringWebsocket } from '../websocket/monitoringWs.js'
+
+/**
+ * Controller log bawaan Fastify mencetak **dua** baris per request
+ * ("incoming request" + "request completed") lengkap dengan dump objek `req`/`res`.
+ * Kelas ini membungkam keduanya; satu baris akses rapi dibuat di hook `onResponse`
+ * (lihat `describeRequest`), sehingga aset statis pun bisa diturunkan ke level debug.
+ */
+class SingleLineLogController extends LogController {
+  override incomingRequest(): void {}
+
+  override requestCompleted(): void {}
+
+  override routeNotFound(): void {}
+}
 
 export interface CreateServerOptions {
   getConfig?: () => RuntimeConfig
@@ -70,11 +88,26 @@ export function createServer(options: CreateServerOptions = {}) {
   // Kebijakan remote access (PRD §7): gagal cepat sebelum server menerima trafik.
   const remoteAccess = assertRemoteAccessPolicy(initialConfig)
 
-  const app = Fastify({
-    logger: {
-      level: process.env.LOG_LEVEL ?? 'info',
-      redact: createLoggerRedactOptions(),
-    },
+  // Opsi diberi tipe eksplisit agar overload `Fastify()` tetap memilih varian
+  // HTTP biasa (bukan HTTP/2), seperti sebelum logger diganti.
+  const serverOptions: FastifyServerOptions = {
+    // Instance pino asli; di-cast agar tipe generic FastifyInstance tetap
+    // `FastifyBaseLogger` seperti sebelumnya (dipakai seluruh route/hook).
+    loggerInstance: createLogger() as unknown as FastifyBaseLogger,
+    // Fastify memakai `u instanceof LogController`, jadi yang diberikan instance.
+    logController: new SingleLineLogController(),
+  }
+  const app = Fastify(serverOptions)
+
+  app.addHook('onResponse', (request, reply, done) => {
+    const entry = describeRequest({
+      method: request.method,
+      url: request.url,
+      status: reply.statusCode,
+      durationMs: reply.elapsedTime,
+    })
+    request.log[entry.level]({ request: entry.fields })
+    done()
   })
 
   app.register(fastifyCookie)
@@ -180,9 +213,10 @@ export function createServer(options: CreateServerOptions = {}) {
   const repoRoot = path.resolve(import.meta.dirname, '../../../..')
   const staticWeb = registerStaticWeb(app, { distDir: resolveWebDistDir(repoRoot) })
   if (staticWeb.enabled) {
-    app.log.info(`UI web disajikan dari ${staticWeb.root}`)
+    // Rinciannya tampil di banner startup; baris ini hanya untuk LOG_LEVEL=debug.
+    app.log.debug(`UI web disajikan dari ${staticWeb.root}`)
   } else {
-    app.log.info('Hasil build web belum ada — server berjalan sebagai API saja.')
+    app.log.warn('Hasil build web belum ada — server berjalan sebagai API saja. Jalankan: npm run build')
   }
 
   void lifecycle.start()

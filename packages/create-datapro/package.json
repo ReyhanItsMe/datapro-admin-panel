@@ -1,0 +1,41 @@
+{
+  "name": "create-datapro",
+  "version": "1.0.0",
+  "description": "Pasang DataPro Admin Panel tanpa git clone: npx create-datapro",
+  "license": "MIT",
+  "author": "PrixmaStudio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ReyhanItsMe/datapro-admin-panel.git",
+    "directory": "packages/create-datapro"
+  },
+  "homepage": "https://github.com/ReyhanItsMe/datapro-admin-panel#readme",
+  "bugs": {
+    "url": "https://github.com/ReyhanItsMe/datapro-admin-panel/issues"
+  },
+  "type": "module",
+  "bin": {
+    "create-datapro": "index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "lib",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "keywords": [
+    "datapro",
+    "database",
+    "admin-panel",
+    "scaffold",
+    "create"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "vitest run --config ../../configs/vitest/base.config.ts"
+  }
+}

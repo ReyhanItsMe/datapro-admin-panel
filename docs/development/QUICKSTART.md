@@ -153,11 +153,15 @@ npm start -- --yes --port 9090 --username admin --password 'rahasia123'
 
 | Kebutuhan | Perintah |
 | --- | --- |
+| Jalankan hasil build tanpa mode dev | `npm run build` sekali, lalu `npm run start:prod` (= `node apps/server/dist/index.js`) |
+| Hanya butuh server, lewati install & build | `npm start -- --no-install --no-build` |
 | Pengembangan dengan HMR | `npm run dev` (UI `:5173`, API `:8080`) |
 | Ubah password admin | `npm run generate:password` |
 | Secret baru | `npm run generate:secret` |
 | Bersihkan sisa berkas lama | `npm run cleanup:dry` lalu `npm run cleanup` |
 | Jalankan test | `npm test` |
+| Log lebih detail (aset statis, langkah lifecycle) | `LOG_LEVEL=debug npm start` |
+| Log untuk dibaca mesin (Docker, systemd) | `LOG_FORMAT=json npm start` |
 
 Data pengguna ada di `storage/`; konfigurasi di `datapro.config.json`. Keduanya tidak tersentuh saat upgrade
 (`git pull && npm start`).

@@ -96,7 +96,26 @@ export function redactObject<T>(value: T, depth = 0, seen = new WeakSet<object>(
  * Path redaksi untuk logger Pino (Fastify).
  * Hanya berisi path yang dijamin valid sehingga Pino tidak melempar error.
  */
+/** Field sensitif yang muncul langsung di akar objek log. */
+const TOP_LEVEL_SENSITIVE_KEYS = [
+  'password',
+  'passwd',
+  'pwd',
+  'passphrase',
+  'secret',
+  'blowfishSecret',
+  'token',
+  'apiKey',
+  'privateKey',
+  'sslKey',
+  'sshPassword',
+  'sshSecret',
+  'authorization',
+  'cookie',
+] as const
+
 export const LOGGER_REDACT_PATHS: readonly string[] = [
+  ...TOP_LEVEL_SENSITIVE_KEYS,
   'req.headers.authorization',
   'req.headers.cookie',
   'res.headers["set-cookie"]',

@@ -7,7 +7,8 @@ WORKDIR /app
 ENV NODE_ENV=production \
     DATAPRO_HOST=0.0.0.0 \
     DATAPRO_PORT=8080 \
-    DATAPRO_CONFIG_PATH=/app/config/datapro.config.json
+    DATAPRO_CONFIG_PATH=/app/config/datapro.config.json \
+    LOG_FORMAT=json
 
 # Seluruh sources disalin sekaligus supaya `npm ci` mengenali semua workspace
 # (apps/*, packages/*, packages/adapters/*).

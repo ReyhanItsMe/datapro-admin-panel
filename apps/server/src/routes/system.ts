@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { RuntimeConfig } from '../config/authConfig.js'
 import { createAuthPreHandler } from '../hooks/authGuard.js'
+import { APP_VERSION } from '../version.js'
 
 export async function registerSystemRoutes(
   app: FastifyInstance,
@@ -28,7 +29,7 @@ export async function registerSystemRoutes(
         success: true,
         data: {
           name: 'DataPro Admin Panel',
-          version: '1.0.0',
+          version: APP_VERSION,
           environment: process.env.NODE_ENV ?? 'development',
           host: config.server.host,
           port: config.server.port,

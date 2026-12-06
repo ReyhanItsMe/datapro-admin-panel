@@ -33,7 +33,7 @@ export interface LifecycleReport {
 
 export interface LifecycleOptions {
   /** Logger opsional (`info`/`warn`/`error`). */
-  log?: (level: 'info' | 'warn' | 'error', message: string) => void
+  log?: (level: 'debug' | 'info' | 'warn' | 'error', message: string) => void
   /** Batas waktu default per langkah, ms. */
   defaultTimeoutMs?: number
   /** Sumber waktu (di-inject untuk test). */
@@ -145,7 +145,9 @@ export class LifecycleManager {
       try {
         await this.runWithTimeout(step)
         ran.push(step.name)
-        this.log('info', `lifecycle ${phase}: ${step.name} selesai.`)
+        // Start jarang menarik perhatian (dan terjadi sebelum banner tampil);
+        // stop justru penting karena pengguna perlu tahu apa yang dilepas.
+        this.log(phase === 'start' ? 'debug' : 'info', `lifecycle ${phase}: ${step.name} selesai.`)
       } catch (error) {
         const typed = toError(error)
         failures.push({ name: step.name, error: typed })

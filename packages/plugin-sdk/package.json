@@ -1,7 +1,7 @@
 {
   "name": "@datapro/plugin-sdk",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -32,7 +32,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@datapro/contracts": "0.30.0",
+    "@datapro/contracts": "*",
     "zod": "^4.6.7"
   },
   "license": "MIT"

@@ -1,8 +1,7 @@
 {
   "name": "datapro-admin-panel",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "DataPro Admin Panel \u2014 Universal local-first database administration platform",
-  "private": true,
   "license": "MIT",
   "author": "PrixmaStudio (https://github.com/reyhanitsme)",
   "repository": {
@@ -25,6 +24,7 @@
   "scripts": {
     "dev": "npm run build:packages && concurrently -n web,server -c cyan,green \"npm run dev:web\" \"npm run dev --workspace=@datapro/server\"",
     "start": "node scripts/start.mjs",
+    "start:prod": "node scripts/start.mjs --no-install",
     "setup": "node scripts/setup.mjs",
     "dev:web": "npm run dev --workspace=@datapro/web",
     "dev:server": "npm run build:packages && npm run dev --workspace=@datapro/server",
@@ -44,7 +44,8 @@
     "preview": "npm run preview --workspace=@datapro/web",
     "typecheck:plugins": "tsc -p plugins/tsconfig.json",
     "cleanup": "bash scripts/cleanup-legacy.sh",
-    "cleanup:dry": "bash scripts/cleanup-legacy.sh --dry-run"
+    "cleanup:dry": "bash scripts/cleanup-legacy.sh --dry-run",
+    "doctor": "node scripts/start.mjs --doctor"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -106,5 +107,20 @@
     "xlsx": "^0.18.5",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
+  },
+  "keywords": [
+    "database",
+    "admin-panel",
+    "mysql",
+    "mariadb",
+    "postgresql",
+    "sqlite",
+    "mongodb",
+    "redis",
+    "self-hosted",
+    "local-first"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }
