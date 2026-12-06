@@ -3,7 +3,7 @@
 Panduan ini untuk pengguna baru. Ringkasnya ada satu perintah: **`npm start`**.
 
 ```bash
-git clone https://github.com/<kamu>/datapro-admin-panel.git
+git clone https://github.com/reyhanitsme/datapro-admin-panel.git
 cd datapro-admin-panel
 npm start
 ```
@@ -28,7 +28,7 @@ Setelah selesai: buka **<http://127.0.0.1:8080>**. UI dan API dilayani satu pros
 
 ```bash
 pkg update && pkg install nodejs-lts git
-git clone https://github.com/<kamu>/datapro-admin-panel.git
+git clone https://github.com/reyhanitsme/datapro-admin-panel.git
 cd datapro-admin-panel
 npm start
 ```
@@ -46,7 +46,7 @@ Catatan Termux:
 sudo apt install -y git curl
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt install -y nodejs
-git clone https://github.com/<kamu>/datapro-admin-panel.git && cd datapro-admin-panel
+git clone https://github.com/reyhanitsme/datapro-admin-panel.git && cd datapro-admin-panel
 npm start
 ```
 
@@ -54,7 +54,7 @@ npm start
 
 ```bash
 brew install node@22 git
-git clone https://github.com/<kamu>/datapro-admin-panel.git && cd datapro-admin-panel
+git clone https://github.com/reyhanitsme/datapro-admin-panel.git && cd datapro-admin-panel
 npm start
 ```
 
@@ -62,7 +62,7 @@ npm start
 
 ```powershell
 winget install OpenJS.NodeJS.LTS Git.Git
-git clone https://github.com/<kamu>/datapro-admin-panel.git
+git clone https://github.com/reyhanitsme/datapro-admin-panel.git
 cd datapro-admin-panel
 npm start
 ```

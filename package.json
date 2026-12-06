@@ -1,9 +1,22 @@
 {
   "name": "datapro-admin-panel",
-  "private": true,
   "version": "1.0.0",
-  "type": "module",
   "description": "DataPro Admin Panel \u2014 Universal local-first database administration platform",
+  "private": true,
+  "license": "MIT",
+  "author": "PrixmaStudio (https://github.com/reyhanitsme)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/reyhanitsme/datapro-admin-panel.git"
+  },
+  "homepage": "https://github.com/reyhanitsme/datapro-admin-panel#readme",
+  "bugs": {
+    "url": "https://github.com/reyhanitsme/datapro-admin-panel/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "workspaces": [
     "apps/*",
     "packages/*",
@@ -32,6 +45,34 @@
     "typecheck:plugins": "tsc -p plugins/tsconfig.json",
     "cleanup": "bash scripts/cleanup-legacy.sh",
     "cleanup:dry": "bash scripts/cleanup-legacy.sh --dry-run"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/archiver": "^8.0.0",
+    "@types/howler": "^2.2.13",
+    "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
+    "@types/ssh2": "^1.15.6",
+    "@vitejs/devtools": "^0.8.3",
+    "@vitejs/devtools-rolldown": "^0.8.3",
+    "@vitejs/devtools-vite": "^0.8.3",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.14.0",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@codemirror/lang-sql": "^6.10.0",
@@ -65,36 +106,5 @@
     "xlsx": "^0.18.5",
     "zod": "^4.6.7",
     "zustand": "^5.1.0"
-  },
-  "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.65.2",
-    "@tailwindcss/vite": "^4.3.5",
-    "@types/archiver": "^8.0.0",
-    "@types/howler": "^2.2.13",
-    "@types/node": "^26.6.6",
-    "@types/pg": "^8.23.1",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "@types/sql.js": "^1.16.1",
-    "@types/ssh2": "^1.15.6",
-    "@vitejs/devtools": "^0.8.3",
-    "@vitejs/devtools-rolldown": "^0.8.3",
-    "@vitejs/devtools-vite": "^0.8.3",
-    "@vitejs/plugin-react": "^6.3.0",
-    "concurrently": "^10.1.0",
-    "eslint": "^10.15.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
-    "eslint-plugin-react-refresh": "^0.5.8",
-    "globals": "^17.14.0",
-    "tailwindcss": "^4.3.5",
-    "tsx": "^4.23.15",
-    "typescript": "~6.0.3",
-    "typescript-eslint": "^8.73.0",
-    "vite": "^8.4.0",
-    "vitest": "^5.1.2"
-  },
-  "engines": {
-    "node": ">=20.19.0"
   }
 }

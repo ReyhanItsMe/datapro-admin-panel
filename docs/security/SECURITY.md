@@ -37,3 +37,22 @@ DataPro Admin Panel dirancang dengan prinsip **local-first** dan perlindungan be
 
 9. **Sesi Tunggal per Request (`apps/server/src/decorators/requestAuthDecorator.ts`)**:
    - Verifikasi cookie sesi + derivasi token CSRF dijalankan sekali per request oleh hook `onRequest` dan disimpan di `request.authContext`; preHandler otorisasi tetap memeriksa CSRF untuk setiap mutasi sehingga tidak ada jalur bypass.
+
+## Melaporkan kerentanan
+
+Jangan buka issue publik untuk masalah keamanan. Gunakan **GitHub Security Advisory**:
+
+<https://github.com/reyhanitsme/datapro-admin-panel/security/advisories/new>
+
+Sertakan: versi DataPro, langkah reproduksi, dan dampak yang kamu lihat. Kami berusaha menjawab dalam 7 hari.
+Bila kamu menemukan kebocoran secret (`datapro.config.json`, kredensial koneksi, isi `storage/`), **jangan**
+lampirkan nilainya — cukup jelaskan lokasi dan jenisnya.
+
+## Cakupan
+
+| Termasuk | Di luar cakupan |
+| --- | --- |
+| Server API (`apps/server`) | Konfigurasi jaringan/firewall pengguna |
+| Paket `@datapro/security` (auth, CSRF, enkripsi) | Kerentanan pada engine database itu sendiri |
+| Pemuatan & sandbox plugin | Plugin pihak ketiga yang tidak ada di repo ini |
+| Penyajian UI hasil build (`staticWeb`) | Reverse proxy / TLS milik pengguna |

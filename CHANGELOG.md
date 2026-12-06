@@ -28,6 +28,11 @@ melayani UI + API.
   **6 test wizard** yang menjalankan `scripts/setup.mjs` sebagai proses nyata lewat stdin.
 - `docs/development/QUICKSTART.md` — panduan pemasangan per platform (Termux, Linux, macOS, Windows, Docker).
 - `engines.node: ">=20.19.0"` di semua workspace.
+- **Lisensi MIT** (`LICENSE`, © 2026 PrixmaStudio) + badge lisensi, bagian *License* di README, dan metadata
+  publik di `package.json` (`license`, `author`, `repository`, `homepage`, `bugs`) untuk
+  `github.com/reyhanitsme/datapro-admin-panel`.
+- `.github/workflows/ci.yml` — CI: build paket, typecheck, lint, test pada Node 20 & 22, plus build image Docker.
+- `RELEASE_NOTES_v1.0.0.md` — bahan halaman release GitHub.
 
 ### Changed
 - **README ditulis ulang untuk publik**: apa itu DataPro, fitur, syarat, quick start satu perintah, transkrip wizard,

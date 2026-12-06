@@ -34,5 +34,6 @@
   "dependencies": {
     "@datapro/contracts": "0.30.0",
     "zod": "^4.6.7"
-  }
+  },
+  "license": "MIT"
 }

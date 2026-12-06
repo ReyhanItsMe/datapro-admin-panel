@@ -12,5 +12,6 @@
   "dependencies": {
     "@fastify/websocket": "^11.3.8",
     "esbuild": "^0.28.2"
-  }
+  },
+  "license": "MIT"
 }

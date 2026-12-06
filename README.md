@@ -7,6 +7,7 @@ Connect to MySQL, MariaDB, PostgreSQL, MongoDB, Redis and SQLite from one UI —
 
 [![Version](https://img.shields.io/badge/version-1.0.0-0f766e)](CHANGELOG.md)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520.19-339933)](https://nodejs.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0f766e)](LICENSE)
 [![Local-first](https://img.shields.io/badge/local--first-100%25-0f766e)](#security)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Termux%20%7C%20Docker-555)](#requirements)
 
@@ -62,7 +63,7 @@ Docker is also supported — see [Docker](#docker).
 ## Quick start (1 command)
 
 ```bash
-git clone https://github.com/<you>/datapro-admin-panel.git
+git clone https://github.com/reyhanitsme/datapro-admin-panel.git
 cd datapro-admin-panel
 npm start
 ```
@@ -240,7 +241,7 @@ netsh advfirewall firewall add rule name="DataPro" dir=in action=allow protocol=
 
 ```bash
 pkg update && pkg install nodejs-lts git
-git clone https://github.com/<you>/datapro-admin-panel.git && cd datapro-admin-panel
+git clone https://github.com/reyhanitsme/datapro-admin-panel.git && cd datapro-admin-panel
 npm start
 ```
 
@@ -345,14 +346,25 @@ backup feature before a major version bump.
 
 ## Contributing
 
-1. Fork, then `npm install && npm run dev`.
-2. Keep gates green before opening a PR: `npm run typecheck && npm run lint && npm test`.
-3. Architecture and conventions: [`docs/architecture/`](docs/architecture) · [`docs/development/`](docs/development).
+1. Fork the repo: <https://github.com/reyhanitsme/datapro-admin-panel/fork>
+2. `npm install && npm run dev`
+3. Keep the gates green before opening a PR: `npm run typecheck && npm run lint && npm test`
+4. Architecture and conventions: [`docs/architecture/`](docs/architecture) · [`docs/development/`](docs/development)
 
-Bug reports and engine adapter PRs are welcome.
+Bug reports and engine adapter PRs are welcome — open an issue at
+<https://github.com/reyhanitsme/datapro-admin-panel/issues>.
+
+---
+
+## License
+
+**MIT** © 2026 [PrixmaStudio](https://github.com/reyhanitsme) — see [`LICENSE`](LICENSE).
+You may use, modify, and redistribute this software, including commercially, as long as the copyright
+notice is kept.
 
 ---
 
 <div align="center">
-<sub>Built for people who would rather click "Run query" than retype it. Documentation is written in Indonesian inside <code>docs/</code>.</sub>
+<sub>Built for people who would rather click "Run query" than retype it.
+Maintained by <a href="https://github.com/reyhanitsme">PrixmaStudio</a> · documentation is written in Indonesian inside <code>docs/</code>.</sub>
 </div>
