@@ -1,6 +1,6 @@
 {
   "name": "create-datapro",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Pasang DataPro Admin Panel tanpa git clone: npx create-datapro",
   "license": "MIT",
   "author": "PrixmaStudio",

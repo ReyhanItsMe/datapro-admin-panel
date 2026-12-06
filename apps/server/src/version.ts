@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export const APP_NAME = 'DataPro Admin Panel'
-export const APP_VERSION = '1.2.0'
+export const APP_VERSION = '1.2.1'
 
 /**
  * Versi dari `package.json` di akar repo — dibaca saat runtime.

@@ -29,6 +29,7 @@ async function loadCli() {
     parseArgs: (argv: string[]) => {
       dir: string | null
       version: string | null
+      source: 'npm' | 'github' | 'auto'
       install: boolean
       force: boolean
       help: boolean
@@ -74,18 +75,56 @@ async function loadSource() {
   }
 }
 
+async function loadArchive() {
+  return (await import(/* @vite-ignore */ pathToFileURL(path.join(PACKAGE_DIR, 'lib', 'appArchive.mjs')).href)) as {
+    inspectAppArchive: (
+      buffer: Buffer,
+      options?: { expectedVersion?: string },
+    ) => { ok: boolean; reason?: string; version?: string; fileCount?: number }
+    isPlaceholderVersion: (version: string) => boolean
+    isPrereleaseVersion: (version: string) => boolean
+  }
+}
+
 /** Arsip `.tar.gz` berisi `package/…`, seperti hasil `npm pack`. */
-function makeNpmStyleTarball(): Buffer {
+function makeTarball(files: Record<string, string>): Buffer {
   const work = tempDir('tar-src-')
   const pkg = path.join(work, 'package')
-  fs.mkdirSync(path.join(pkg, 'apps', 'server'), { recursive: true })
-  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'datapro-admin-panel', version: '1.2.0' }))
-  fs.writeFileSync(path.join(pkg, 'apps', 'server', 'index.js'), '// server\n')
+  fs.mkdirSync(pkg, { recursive: true })
+  for (const [relative, contents] of Object.entries(files)) {
+    const destination = path.join(pkg, relative)
+    fs.mkdirSync(path.dirname(destination), { recursive: true })
+    fs.writeFileSync(destination, contents)
+  }
   const out = path.join(work, 'app.tgz')
 
   const tar = spawnSync('tar', ['-czf', out, '-C', work, 'package'], { encoding: 'utf8' })
   if (tar.status !== 0) throw new Error(`tar gagal: ${tar.stderr}`)
   return fs.readFileSync(out)
+}
+
+/** Arsip aplikasi yang lengkap (lolos pemeriksaan struktur). */
+function makeNpmStyleTarball(version = '1.2.0'): Buffer {
+  return makeTarball({
+    'package.json': JSON.stringify({ name: 'datapro-admin-panel', version, workspaces: ['apps/*'] }),
+    'apps/server/package.json': JSON.stringify({ name: '@datapro/server', version }),
+    'apps/web/package.json': JSON.stringify({ name: '@datapro/web', version }),
+    'apps/server/index.js': '// server\n',
+    'scripts/start.mjs': '// start\n',
+  })
+}
+
+/** Arsip placeholder persis seperti yang dibuat npm saat staged publishing. */
+function makePlaceholderTarball(): Buffer {
+  return makeTarball({
+    'package.json': JSON.stringify({
+      name: 'datapro-admin-panel',
+      version: '0.0.0-stage',
+      stub: true,
+      description: 'Temporary package placeholder for staged publishing',
+    }),
+    'README.md': '# Temporary Holding Version\n',
+  })
 }
 
 describe('isEntryPoint', () => {
@@ -111,7 +150,15 @@ describe('isEntryPoint', () => {
 describe('parseArgs', () => {
   it('menggunakan nilai bawaan', async () => {
     const { parseArgs } = await loadCli()
-    expect(parseArgs([])).toEqual({ dir: null, version: null, install: true, force: false, yes: false, help: false })
+    expect(parseArgs([])).toEqual({
+      dir: null,
+      version: null,
+      source: 'auto',
+      install: true,
+      force: false,
+      yes: false,
+      help: false,
+    })
   })
 
   it('membaca folder, versi, dan opsi', async () => {
@@ -122,6 +169,12 @@ describe('parseArgs', () => {
       install: false,
       force: true,
     })
+  })
+
+  it('membaca --source dan menolak nilai yang tidak dikenal', async () => {
+    const { parseArgs } = await loadCli()
+    expect(parseArgs(['--source', 'github']).source).toBe('github')
+    expect(() => parseArgs(['--source', 'ftp'])).toThrow(/harus npm, github, atau auto/)
   })
 
   it('menolak opsi dan argumen yang tidak dikenal', async () => {
@@ -208,6 +261,53 @@ describe('ekstraksi tar.gz', () => {
   })
 })
 
+describe('validasi isi arsip', () => {
+  it('menolak placeholder staged publishing (stub: true)', async () => {
+    const { inspectAppArchive } = await loadArchive()
+    const result = inspectAppArchive(makePlaceholderTarball())
+    expect(result.ok).toBe(false)
+    expect(result.reason).toMatch(/placeholder/i)
+  })
+
+  it('menerima arsip aplikasi yang lengkap', async () => {
+    const { inspectAppArchive } = await loadArchive()
+    const result = inspectAppArchive(makeNpmStyleTarball('1.2.0'), { expectedVersion: '1.2.0' })
+    expect(result.ok).toBe(true)
+    expect(result.version).toBe('1.2.0')
+    expect(result.fileCount).toBeGreaterThan(0)
+  })
+
+  it('menolak arsip dengan versi berbeda dari yang diminta', async () => {
+    const { inspectAppArchive } = await loadArchive()
+    const result = inspectAppArchive(makeNpmStyleTarball('1.1.1'), { expectedVersion: '1.2.0' })
+    expect(result.ok).toBe(false)
+    expect(result.reason).toMatch(/diharapkan 1\.2\.0/)
+  })
+
+  it('menolak paket lain dan arsip yang strukturnya tidak lengkap', async () => {
+    const { inspectAppArchive } = await loadArchive()
+    const otherPackage = makeTarball({ 'package.json': JSON.stringify({ name: 'paket-lain', version: '9.9.9' }) })
+    expect(inspectAppArchive(otherPackage).reason).toMatch(/paket lain/)
+
+    const incomplete = makeTarball({ 'package.json': JSON.stringify({ name: 'datapro-admin-panel', version: '1.2.0' }) })
+    expect(inspectAppArchive(incomplete).reason).toMatch(/struktur aplikasi tidak lengkap/)
+  })
+
+  it('menolak data yang bukan tar.gz', async () => {
+    const { inspectAppArchive } = await loadArchive()
+    expect(inspectAppArchive(Buffer.from('<html>404</html>')).ok).toBe(false)
+  })
+
+  it('mengenali versi placeholder', async () => {
+    const { isPlaceholderVersion, isPrereleaseVersion } = await loadArchive()
+    expect(isPlaceholderVersion('0.0.0-stage')).toBe(true)
+    expect(isPlaceholderVersion('0.0.0')).toBe(true)
+    expect(isPlaceholderVersion('1.2.0')).toBe(false)
+    expect(isPrereleaseVersion('1.2.0-beta.1')).toBe(true)
+    expect(isPrereleaseVersion('1.2.0')).toBe(false)
+  })
+})
+
 describe('sumber unduhan', () => {
   it('menyusun URL registry dan GitHub', async () => {
     const { buildRegistryTarballUrl, buildGithubTarballUrl } = await loadSource()
@@ -248,6 +348,39 @@ describe('sumber unduhan', () => {
     expect(result.buffer.length).toBe(tarball.length)
     expect(seen[0]).toContain('registry.npmjs.org')
     expect(seen[1]).toContain('codeload.github.com')
+  })
+
+  it('melewati tarball placeholder npm lalu memakai GitHub', async () => {
+    const { downloadApp } = await loadSource()
+    const seen: string[] = []
+    const fetchImpl = (async (url: string) => {
+      seen.push(String(url))
+      if (String(url).includes('registry.npmjs.org')) return new Response(makePlaceholderTarball(), { status: 200 })
+      return new Response(makeNpmStyleTarball('1.2.0'), { status: 200 })
+    }) as unknown as typeof fetch
+
+    const result = await downloadApp({ version: '1.2.0', fetchImpl })
+    expect(result.source).toBe('github')
+    expect(seen[0]).toContain('registry.npmjs.org')
+  })
+
+  it('menolak bila semua sumber hanya berisi placeholder', async () => {
+    const { downloadApp } = await loadSource()
+    const fetchImpl = (async () => new Response(makePlaceholderTarball(), { status: 200 })) as unknown as typeof fetch
+    await expect(downloadApp({ version: '1.2.0', fetchImpl })).rejects.toThrow(/placeholder/)
+  })
+
+  it('--source npm tidak mencoba GitHub', async () => {
+    const { downloadApp } = await loadSource()
+    const seen: string[] = []
+    const fetchImpl = (async (url: string) => {
+      seen.push(String(url))
+      return new Response('nope', { status: 500 })
+    }) as unknown as typeof fetch
+
+    await expect(downloadApp({ version: '1.2.0', fetchImpl, source: 'npm' })).rejects.toThrow(/Gagal mengunduh/)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toContain('registry.npmjs.org')
   })
 
   it('melempar pesan jelas bila semua sumber gagal', async () => {
@@ -321,6 +454,24 @@ describe('main (end-to-end, tanpa jaringan)', () => {
     expect(output).toContain('DataPro v1.2.0 siap')
     expect(output).toContain('npm start')
     expect(output).not.toContain('npm install…')
+  })
+
+  it('berhenti dengan pesan staged publishing bila registry hanya punya placeholder', async () => {
+    const { main } = await loadCli()
+    const workspace = tempDir()
+    const logs: string[] = []
+    const fetchImpl = (async (url: string) => {
+      if (String(url).endsWith('/latest')) return new Response(JSON.stringify({ version: '0.0.0-stage' }), { status: 200 })
+      return new Response(makePlaceholderTarball(), { status: 200 })
+    }) as unknown as typeof fetch
+
+    const code = await main([path.join(workspace, 'panel'), '--skip-install'], {
+      fetchImpl,
+      log: (line) => logs.push(line),
+    })
+
+    expect(code).toBe(1)
+    expect(logs.join('\n')).toContain('placeholder')
   })
 
   it('menolak folder yang sudah berisi', async () => {

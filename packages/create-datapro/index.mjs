@@ -18,6 +18,7 @@ import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { extractTarGz } from './lib/tar.mjs'
+import { isPlaceholderVersion } from './lib/appArchive.mjs'
 import {
   APP_PACKAGE,
   downloadApp,
@@ -34,6 +35,7 @@ Pemakaian:
 
 Opsi:
   --version <x>      versi DataPro yang dipasang (bawaan: terbaru)
+  --source <x>       npm | github | auto (bawaan: auto)
   --skip-install     jangan jalankan npm install
   --force            timpa folder yang sudah ada isinya
   --yes, -y          non-interaktif (nilai bawaan)
@@ -58,6 +60,7 @@ export function parseArgs(argv = []) {
   const options = {
     dir: null,
     version: null,
+    source: 'auto',
     install: true,
     force: false,
     yes: false,
@@ -67,6 +70,13 @@ export function parseArgs(argv = []) {
     const arg = argv[i]
     const next = () => argv[(i += 1)]
     if (arg === '--version') options.version = next() ?? null
+    else if (arg === '--source') {
+      const value = next()
+      if (value !== 'npm' && value !== 'github' && value !== 'auto') {
+        throw new Error(`--source harus npm, github, atau auto (diberikan: ${value ?? 'kosong'})`)
+      }
+      options.source = value
+    }
     else if (arg === '--skip-install') options.install = false
     else if (arg === '--force') options.force = true
     else if (arg === '--yes' || arg === '-y') options.yes = true
@@ -143,12 +153,28 @@ export async function main(argv = process.argv.slice(2), { fetchImpl = fetch, lo
   log(`\n${bold('DataPro Admin Panel')} ${dim('— pemasangan tanpa git clone')}\n`)
 
   const registry = resolveRegistry()
-  const version = options.version ?? (await resolveLatestVersion({ fetchImpl, registry }))
-  if (!version) {
+  const resolved = options.version ?? (await resolveLatestVersion({ fetchImpl, registry }))
+
+  // `latest` bisa menunjuk placeholder staged publishing (0.0.0-stage) ketika
+  // rilis asli masih menunggu `npm stage approve`. Jangan pernah memasang itu.
+  const version = resolved && isPlaceholderVersion(resolved) ? null : resolved
+  if (resolved && isPlaceholderVersion(resolved)) {
+    log(
+      `  ${yellow('!')} Registry hanya memuat placeholder "${resolved}" — rilis asli belum disetujui.`,
+    )
+    log(`  ${dim('     Pemilik paket perlu menjalankan: npm stage list → npm stage approve <id>')}`)
+    if (options.version) {
+      log(`  ${dim('     Mencoba sumber lain (tarball tag GitHub)…')}`)
+    }
+  }
+
+  if (!version && !options.version) {
     console.error(
       `\n${red('✗')} Tidak bisa menentukan versi terbaru.\n` +
-        `  Registry npm tidak terjangkau atau paket "${APP_PACKAGE}" belum di-publish.\n` +
-        `  Tentukan versinya langsung: npx create-datapro ${options.dir ?? ''} --version 1.2.0\n`,
+        `  Registry npm tidak terjangkau, atau paket "${APP_PACKAGE}" belum punya rilis asli\n` +
+        `  (hanya placeholder staged publishing 0.0.0-stage).\n\n` +
+        `  Pemilik paket: npm stage list ${APP_PACKAGE} → npm stage approve <id>\n` +
+        `  Pengguna: tentukan versi yang sudah rilis, mis. --version 1.2.0\n`,
     )
     return 1
   }
@@ -156,9 +182,17 @@ export async function main(argv = process.argv.slice(2), { fetchImpl = fetch, lo
   log(`  ${cyan('→')} Mengunduh DataPro v${version}…`)
   let downloaded
   try {
-    downloaded = await downloadApp({ version, fetchImpl, registry })
+    downloaded = await downloadApp({ version, fetchImpl, registry, source: options.source })
   } catch (error) {
     console.error(`\n${red('✗')} ${error.message}\n`)
+    console.error(
+      '  Petunjuk: pastikan tag v' +
+        version +
+        ' ada di GitHub (git tag v' +
+        version +
+        ' && git push --tags),\n' +
+        '  atau pakai --version <versi-rilis-lain> / --source github|npm.\n',
+    )
     return 1
   }
 

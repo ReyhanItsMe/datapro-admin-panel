@@ -6,6 +6,8 @@
  * scaffolder tetap bekerja walau paket aplikasi belum sempat di-publish.
  */
 
+import { inspectAppArchive, isPlaceholderVersion } from './appArchive.mjs'
+
 export const APP_PACKAGE = 'datapro-admin-panel'
 export const DEFAULT_REGISTRY = 'https://registry.npmjs.org'
 export const GITHUB_REPO = 'ReyhanItsMe/datapro-admin-panel'
@@ -65,25 +67,33 @@ export async function downloadApp({
   fetchImpl = fetch,
   registry = DEFAULT_REGISTRY,
   repo = GITHUB_REPO,
+  source = 'auto',
 } = {}) {
-  const attempts = [
+  const all = [
     { source: 'npm', url: buildRegistryTarballUrl(version, registry) },
     { source: 'github', url: buildGithubTarballUrl(version, repo) },
   ]
+  const attempts = source === 'auto' ? all : all.filter((attempt) => attempt.source === source)
   const failures = []
 
   for (const attempt of attempts) {
+    let buffer
     try {
       const response = await fetchOk(attempt.url, fetchImpl)
-      const arrayBuffer = await response.arrayBuffer()
-      return { buffer: Buffer.from(arrayBuffer), source: attempt.source, url: attempt.url }
+      buffer = Buffer.from(await response.arrayBuffer())
     } catch (error) {
       failures.push(`${attempt.source}: ${error.message}`)
+      continue
     }
+
+    // Isi diperiksa, bukan hanya status HTTP: tarball placeholder staging tetap
+    // berstatus 200 walau hanya berisi package.json + README.
+    const check = inspectAppArchive(buffer, { expectedVersion: version })
+    if (check.ok) return { buffer, source: attempt.source, url: attempt.url }
+    failures.push(`${attempt.source}: ${check.reason}`)
   }
 
-  const message = failures.join('; ')
-  throw new Error(`Gagal mengunduh DataPro v${version} — ${message}`)
+  throw new Error(`Gagal mengunduh DataPro v${version} — ${failures.join('; ')}`)
 }
 
 /**

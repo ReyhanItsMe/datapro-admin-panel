@@ -58,6 +58,55 @@ Dua faktor (2FA) biasanya diwajibkan npm untuk paket publik; gunakan
 
 ---
 
+## Kalau `npm publish` berhenti di `0.0.0-stage`
+
+Itu **staged publishing**, bukan kegagalan. Untuk paket yang baru pertama kali dibuat, npm
+menerbitkan placeholder versi `0.0.0-stage` (367 byte: `package.json` berisi `"stub": true` +
+README) sambil menahan rilis aslinya sampai disetujui pemilik paket dengan 2FA.
+
+Halaman paket akan menampilkan *"Temporary Holding Version … awaiting a staged release"*, dengan
+`License: none`, `Keywords: none`, dan `0 Dependencies` — metadata placeholder, bukan milik paket
+kamu. Registry pun hanya punya satu versi:
+
+```bash
+$ npm view datapro-admin-panel versions --json
+["0.0.0-stage"]
+```
+
+### Melepasnya
+
+```bash
+npm stage list datapro-admin-panel     # lihat stage-id
+npm stage view <stage-id>              # periksa isinya
+npm stage approve <stage-id>           # 2FA diminta di sini → langsung publish
+```
+
+`npm stage reject <stage-id>` membatalkan (juga butuh 2FA). Versi yang sudah di-*stage* tidak bisa
+di-*publish* ulang dengan nomor sama — setujui, atau tolak dulu lalu stage ulang.
+
+### Yang perlu diingat
+
+| Hal | Detail |
+| --- | --- |
+| Jangan `npm publish` ulang versi yang sama | Indeks versi dipakai bersama versi staged → bentrok |
+| Batas 30 hari | Bila tidak ada versi lain yang terbit dalam 30 hari, placeholder **dan** rilis staged dihapus |
+| Tag dist-tag | Tag (`latest`) melekat pada paket yang di-stage dan tidak bisa diubah; salah tag → tolak lalu stage ulang |
+| `npm stage publish` | Untuk CI tanpa 2FA: stage di CI, approve manual di mesin sendiri |
+| Placeholder setelah rilis asli | Tidak berbahaya (dist-tag `latest` pindah ke versi asli); bila ingin bersih: `npm deprecate datapro-admin-panel@0.0.0-stage "placeholder npm"` |
+
+### Verifikasi cepat setelah approve
+
+```bash
+npm view datapro-admin-panel version        # harus versi asli, bukan 0.0.0-stage
+npm view datapro-admin-panel dist-tags      # latest → versi kamu
+```
+
+`create-datapro` menolak placeholder **berdasarkan isi arsip** (`stub: true`, versi `0.0.0-stage`,
+atau struktur aplikasi tidak lengkap), lalu otomatis jatuh ke tarball tag GitHub — jadi pengguna
+tidak akan pernah memasang placeholder.
+
+---
+
 ## Verifikasi setelah terbit
 
 ```bash

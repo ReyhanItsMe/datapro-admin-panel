@@ -1,17 +1,17 @@
 <div align="center">
 
-# DataPro Admin Panel
+![DataPro Admin Panel](docs/branding/datapro-logo.png)
 
 **A universal, local-first database admin panel that runs on your own machine.**
 Connect to MySQL, MariaDB, PostgreSQL, MongoDB, Redis and SQLite from one UI — no cloud account, no data leaves your device.
 
-[![Version](https://img.shields.io/badge/version-1.2.0-0f766e)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.1-0f766e)](CHANGELOG.md)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520.19-339933)](https://nodejs.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0f766e)](LICENSE)
 [![Local-first](https://img.shields.io/badge/local--first-100%25-0f766e)](#security)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Termux%20%7C%20Docker-555)](#requirements)
 
-[Install from npm](#install-from-npm-no-git-clone) · [Quick start](#quick-start-1-command) · [Run the build without dev](#run-the-build-without-dev-mode) · [Logging](#logging) · [Configuration](#configuration) · [Scripts](#everyday-scripts) · [Troubleshooting](#troubleshooting) · [Docs](docs/)
+[Install from npm](#install-from-npm-no-git-clone) · [Quick start](#quick-start-1-command) · [Screenshots](#screenshots) · [Run the build without dev](#run-the-build-without-dev-mode) · [Logging](#logging) · [Configuration](#configuration) · [Scripts](#everyday-scripts) · [Troubleshooting](#troubleshooting) · [Docs](docs/)
 
 </div>
 
@@ -42,6 +42,27 @@ two databases, take backups before a migration, or open a SQLite file from your 
 | **Monitoring** | CPU/memory sampling, active sessions, rolling performance stats, live activity log over WebSocket |
 | **Plugins** | Typed plugin contract (`@datapro/plugin-sdk`), server + client plugins, sandboxed client host, permission enum |
 | **UX** | Dark/light theme, command palette, split panes, keyboard shortcuts, toast/dialog primitives, mobile-friendly |
+
+---
+
+## Screenshots
+
+Real captures of a running instance — no mockups, no compositing.
+
+**Dashboard — live telemetry, active connections, storage footprint**
+
+![Dashboard](docs/screenshots/desktop-01-dashboard.png)
+
+| Query workspace — editor + results | Data browser — inline CRUD grid |
+| --- | --- |
+| ![Query workspace](docs/screenshots/desktop-06-query-workspace.png) | ![Data browser](docs/screenshots/desktop-04-data-browser.png) |
+
+| Monitoring — real-time sessions | Mobile — feature menu |
+| --- | --- |
+| ![Monitoring](docs/screenshots/desktop-07-monitoring.png) | ![Mobile menu](docs/screenshots/mobile-06-menu-fitur.png) |
+
+**[Full gallery →](docs/screenshots/)** — 14 desktop views, 3 dark-theme views and 7 mobile views,
+plus [`capture.mjs`](docs/screenshots/capture.mjs) that regenerates every image from one command.
 
 ---
 
@@ -81,7 +102,12 @@ npx create-datapro panel-saya --version 1.2.0
 ```
 
 It works on Linux, macOS, Windows (PowerShell), Termux and inside Docker — archive extraction runs
-in JavaScript, so neither `git` nor `tar` is required. Maintainers publishing a release: see
+in JavaScript, so neither `git` nor `tar` is required.
+
+> If npm currently only has the `0.0.0-stage` **placeholder** (a new package waiting for
+> `npm stage approve`), pin the version so the scaffolder uses the GitHub tag instead:
+> `npx create-datapro panel-saya --version 1.2.0`. Placeholder archives are rejected by content,
+> never installed. Maintainers publishing a release: see
 [`docs/development/PUBLISHING.md`](docs/development/PUBLISHING.md).
 
 ## Quick start (1 command)

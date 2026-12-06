@@ -5,6 +5,32 @@ All notable changes to **DataPro Admin Panel** are documented in this file.
 The format follows [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH` (`x.*.*`, `*.x.*`, `*.*.x`).  
 Per project policy, **every update** (`x.*.*`, `*.x.*`, or `*.*.x`) must update this changelog and the relevant files in `docs/`.
 
+## [1.2.1] - 2026-12-04
+
+### Fixed
+- **`create-datapro` bisa memasang "aplikasi" palsu.** Saat paket baru berstatus *staged publishing*,
+  npm hanya menerbitkan placeholder `0.0.0-stage` berisi `package.json` (`"stub": true`) + README —
+  367 byte. Sebelumnya scaffolder mengekstraknya dan menyatakan pemasangan berhasil. Sekarang isi
+  arsip diperiksa (`lib/appArchive.mjs`): `stub: true`, versi placeholder, nama paket lain, versi yang
+  tidak cocok dengan permintaan, atau struktur aplikasi yang tidak lengkap
+  (`apps/server/package.json`, `apps/web/package.json`, `scripts/start.mjs`) semuanya ditolak.
+- **`latest` yang menunjuk placeholder** kini dideteksi sebelum mengunduh, dengan pesan yang menyebut
+  langkah perbaikannya (`npm stage list` → `npm stage approve <id>`), dan scaffolder jatuh ke tarball
+  tag GitHub bila versinya diketahui.
+
+### Added
+- Opsi **`--source npm|github|auto`** untuk memaksa sumber unduhan.
+- `docs/development/PUBLISHING.md`: bagian **"Kalau `npm publish` berhenti di `0.0.0-stage`"** —
+  arti placeholder, `npm stage list/view/approve/reject`, larangan publish ulang versi yang sama,
+  batas 30 hari, dan cara mendeprekasi placeholder.
+- README: catatan agar pengguna memakai `--version <x>` selama paket masih menunggu persetujuan.
+- **`docs/screenshots/` — galeri 24 tangkapan layar asli** (14 desktop, 3 tema gelap, 7 mobile) beserta
+  `capture.mjs` yang menghasilkan semuanya dari satu perintah. README kini menampilkan empat di antaranya.
+
+### Catatan
+- Tidak ada perubahan pada kode server/web; versi dinaikkan karena `create-datapro` (1.0.1) ikut
+  dipaketkan di dalam rilis aplikasi.
+
 ## [1.2.0] - 2026-12-04
 
 ### Added
